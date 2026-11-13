@@ -3,7 +3,7 @@
 dedupe.py - Merge multi-source literature search results.
 
 Reads JSONL from a file or stdin. Each line is one search hit from one source
-(brave / exa / cited / arxiv_api / s2_api / openreview_api).
+(brave / websearch / exa / cited / arxiv_api / s2_api / openreview_api).
 
 De-duplication key priority (first that matches wins):
     1. DOI (normalized lowercase)

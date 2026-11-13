@@ -5,31 +5,33 @@ organized by Layer in the workflow (see SKILL.md for the layer definitions).
 
 ## Layer 1: Broad Discovery
 
-The orchestrator LLM calls these directly. Python scripts for structured APIs,
-MCP tools for general web search. All calls within a layer run in parallel.
+The orchestrator LLM calls these directly. Python scripts handle structured APIs;
+the web search tools include both built-in and MCP tools. All calls within a
+layer run in parallel.
 
-### A. General web search (primary, 3 engines in parallel)
+### A. General web search (primary, 2 tools in parallel)
 
 | Tool | Call style | Best for |
 |------|------------|----------|
 | `brave_web_search` | MCP tool | Keyword queries, direct URLs, survey recommendations |
-| `web_search_exa` | MCP tool | Semantic matching ("describe the ideal page") |
-| `websearch_cited` | MCP tool | Citation-grounded digests for authoritative sources |
+| `websearch` | Built-in tool | Natural-language queries and general paper discovery |
 
-Run all three IN PARALLEL in a single response for each query variant. Default query
+Run both IN PARALLEL in a single response for each query variant. Default query
 count: 6-10 variants per topic. Suggested variant styles:
 
 - **Keyword** (for brave): `"diffusion alignment" "DPO"`
-- **Natural language** (for exa): `recent 2024 papers on aligning text-to-image diffusion models with human preferences`
-- **Authoritative framing** (for cited): `overview of preference learning methods for generative models`
+- **Natural language** (for websearch): `recent 2024 papers on aligning text-to-image diffusion models with human preferences`
+- **Authoritative framing** (for websearch): `overview of preference learning methods for generative models`
 
 One JSONL line per result, written to `$LITREV_WORKDIR/raw_search.jsonl`:
 
 ```json
 {"source": "brave", "query": "...", "url": "...", "title": "...", "snippet": "..."}
-{"source": "exa",   "query": "...", "url": "...", "title": "...", "snippet": "..."}
-{"source": "cited", "query": "...", "url": "...", "title": "...", "snippet": "..."}
+{"source": "websearch", "query": "...", "url": "...", "title": "...", "snippet": "..."}
 ```
+
+The configured `websearch` provider may vary by session; do not assume its
+results came from a particular engine.
 
 ### B. Structured API search (secondary, fills metadata gaps)
 

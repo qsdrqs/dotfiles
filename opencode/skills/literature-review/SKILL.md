@@ -1,6 +1,6 @@
 ---
 name: literature-review
-description: "Academic literature review workflow for Related Work sections, project feasibility reports, and surveys. Multi-source paper discovery (brave + exa + cited + arXiv + Semantic Scholar), lightweight triage, arXiv HTML deep reading, and generation of a comparison matrix and a Related Work draft. Use when the user asks for literature review / survey / related work / paper survey. Stage A supports end-to-end arXiv-centric workflow; Zotero import and MinerU PDF extraction come in Stage B; paywall fallback and citation chasing come in Stage C."
+description: "Academic literature review workflow for Related Work sections, project feasibility reports, and surveys. Multi-source paper discovery (brave + websearch + arXiv + Semantic Scholar), lightweight triage, arXiv HTML deep reading, and generation of a comparison matrix and a Related Work draft. Use when the user asks for literature review / survey / related work / paper survey. Stage A supports end-to-end arXiv-centric workflow; Zotero import and MinerU PDF extraction come in Stage B; paywall fallback and citation chasing come in Stage C."
 ---
 
 # Literature Review Skill
@@ -30,7 +30,7 @@ to search, what to keep, and how to cluster are YOURS.
 ```
 Phase 0: Scope Negotiation (collect requirements from user)
   |
-Phase 1: Layer 1 Broad Discovery (parallel MCP search + API scripts)
+Phase 1: Layer 1 Broad Discovery (parallel web search + API scripts)
   |
 Phase 2: Layer 2 Lightweight Triage (per-candidate webfetch / abstract scoring)
   |     [USER GATE: confirm shortlist before deep reading]
@@ -140,19 +140,22 @@ Write decisions to `$LITREV_WORKDIR/scope.json`.
 Mix three styles:
 
 - **Keyword** (for `brave_web_search`): `"diffusion alignment" "DPO"`
-- **Natural language** (for `web_search_exa`): `recent 2024 papers on aligning text-to-image diffusion models with human preferences`
-- **Authoritative framing** (for `websearch_cited`): `overview of preference learning methods for generative models`
+- **Natural language** (for `websearch`): `recent 2024 papers on aligning text-to-image diffusion models with human preferences`
+- **Authoritative framing** (for `websearch`): `overview of preference learning methods for generative models`
 
-### 1.2 Parallel general web search (3 MCP tools)
+### 1.2 Parallel general web search (2 tools)
 
-In a SINGLE response, call all three tools IN PARALLEL for each query variant
+In a SINGLE response, call both tools IN PARALLEL for each query variant
 (multiple tool calls inside one response block):
 
 ```
 brave_web_search(query=Q, count=10)
-web_search_exa(query=Q, numResults=10)
-websearch_cited(query=Q)
+websearch(query=Q)
 ```
+
+`websearch` uses the configured OpenCode search provider, which may vary by
+session. Record its results with `source: "websearch"` rather than assuming a
+particular provider.
 
 Normalize each hit to one JSONL line and append to `$LITREV_WORKDIR/raw_search.jsonl`:
 
@@ -709,7 +712,7 @@ Include the workdir path so the user can open them directly.
 - DO NOT invent citations or paper content. Every matrix cell must trace
   to a source file under `$LITREV_WORKDIR/papers/`.
 - DO NOT skip de-duplication (Phase 1.4). Raw search is noisy.
-- DO NOT call the three web search tools serially. Always parallel in one response.
+- DO NOT call the two web search tools serially. Always parallel in one response.
 - DO NOT parallelize `arxiv_fetch.py` and `s2_client.py` (background `&` them).
   They share rate-limit pressure even though they hit different hosts; serial
   invocation lets the in-process throttle do its job.

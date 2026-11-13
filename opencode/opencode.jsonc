@@ -47,10 +47,6 @@
           "stdio"
         ]
       },
-      "exa": {
-        "type": "remote",
-        "url": "https://mcp.exa.ai/mcp"
-      },
       "notion": {
         "type": "remote",
         "url": "https://mcp.notion.com/mcp"
@@ -81,6 +77,11 @@
     }
   },
   "providers": {
+    "claude-agent": {
+      "settings": {
+        "apiKey": ""
+      }
+    },
     // models.dev does not publish Claude Mythos under the anthropic catalog;
     // limits and effort levels mirror the Claude Code model catalog.
     "anthropic": {

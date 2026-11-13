@@ -116,6 +116,7 @@ in
     # realvnc-vnc-viewer
     kdePackages.krdc
     drawio
+    vlc
 
     # NUR
     qq-hidpi
