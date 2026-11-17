@@ -86,8 +86,8 @@
     // limits and effort levels mirror the Claude Code model catalog.
     "anthropic": {
       "models": {
-        "claude-mythos-5-1": {
-          "name": "Claude Mythos 5.1",
+        "claude-mythos-5-2": {
+          "name": "Claude Mythos 5.2",
           "limit": { "context": 1000000, "output": 128000 },
           "capabilities": {
             "tools": true,
@@ -542,7 +542,7 @@
           "name": "Qwen3.8-Flash-Next IQ3_XXS (local)",
           "limit": {
             "context": 262144,
-            "input": 229376,
+            "input": 245752,
             "output": 32768
           },
           "capabilities": {

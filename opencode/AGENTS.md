@@ -316,13 +316,6 @@ may be the correct change.
 
 **BLOCKING VIOLATION**: Merging subagent code containing a design-rationale comment without verifying the rationale against the current plan.
 
-## Subagent Invocation Mode
-
-**By default, invoke subagents in `background` mode.**
-
-- Call subagents with `background: true` unless the main session explicitly needs the subagent to block it (i.e., the caller cannot continue until the subagent's result is available).
-- Reserve foreground (blocking) mode for cases where blocking is explicitly intended.
-
 ## OpenCode Skills
 
 **Persist skill create/update changes in the dotfiles repo.**

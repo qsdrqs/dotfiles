@@ -144,6 +144,8 @@ in
     intel-gpu-tools
     ventoy
     protonup-qt
+    xrizer
+    wayvr
   ];
 
   services.flatpak.enable = true;
@@ -174,6 +176,12 @@ in
     gamescopeSession.enable = true;
   };
   programs.gamescope.enable = true;
+
+  services.wivrn = {
+    enable = true;
+    openFirewall = true;
+    autoStart = true;
+  };
 
   programs.java.enable = true;
 
