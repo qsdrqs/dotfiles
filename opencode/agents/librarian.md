@@ -1,7 +1,7 @@
 ---
 description: External library and OSS source researcher. Use for official docs, dependency behavior, GitHub source, issues, PRs, releases, and evidence-backed usage examples. Read-only for the workspace and never spawns subagents.
 mode: subagent
-model: openai/gpt-6.1-sol#max
+model: openai/gpt-6.2-sol#max
 permissions:
   - action: edit
     resource: "*"

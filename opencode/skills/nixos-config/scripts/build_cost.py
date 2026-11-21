@@ -35,6 +35,7 @@ import sys
 
 WIRING = re.compile(
     r"^(system-path|etc|system-units|user-units|dbus-1|unit-.*|X-Restart-Triggers-.*"
+    r"|google-chromium|linux-\d.*-modules(-shrunk)?"
     r"|activate|activation-script|dry-activate|set-environment|nixos-system-.*|etc-.*"
     r"|user-environment|home-manager-.*|hm_.*"
     r"|ensure-all-wrappers-paths-exist|hwdb\.bin|udev-rules|security-wrapper-.*"
@@ -45,7 +46,7 @@ WIRING = re.compile(
 
 HEAVY = (
     r"cuda|cudnn|nccl|tensorrt|magma|onnxruntime|opencv|openvino|ollama|llama-cpp"
-    r"|torch|firefox.*-unwrapped|thunderbird.*-unwrapped|chromium|electron"
+    r"|torch|firefox(?!.*-bin-unwrapped).*-unwrapped|thunderbird.*-unwrapped|chromium|electron"
     r"|qtwebengine|webkitgtk|libreoffice|^llvm-\d|^clang-\d|^rustc-\d|^gcc-\d|^linux-\d"
 )
 

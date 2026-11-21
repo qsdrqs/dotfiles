@@ -330,9 +330,9 @@ When creating or updating OpenCode skills for this setup:
 ## SSH Connection Persistence
 
 SSH keys are loaded with `ssh-add -c`, so every agent signing triggers a
-confirmation popup. A global `ControlPath` is already configured. When the user
-asks to persist/unlock an ssh target (or repeated ssh popups need to be
-avoided): run `ssh -f -N -M -o ControlPersist=2h <target>` (one popup), then
+confirmation popup. A global `ControlPath` is already configured. If you expect
+to use SSH **more than once** for the same target, establish a persistent connection
+first: run `ssh -f -N -M -o ControlPersist=2h <target>` (one popup), then
 plain `ssh <target> ...` reuses the socket. End with `ssh -O exit <target>`.
 For security considerations, do not keep the session open longer than necessary work flow.
 

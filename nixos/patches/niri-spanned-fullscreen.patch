@@ -584,7 +584,7 @@ diff --git a/src/tests/spanned_fullscreen.rs b/src/tests/spanned_fullscreen.rs
 new file mode 100644
 --- /dev/null
 +++ b/src/tests/spanned_fullscreen.rs
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,391 @@
 +use std::sync::atomic::Ordering;
 +use std::sync::Arc;
 +
@@ -609,6 +609,7 @@ new file mode 100644
 +fn set_up() -> (Fixture, ClientId, WlSurface) {
 +    let mut config = Config::default();
 +    config.input.focus_follows_mouse = Some(FocusFollowsMouse {
++        outputs_only: None,
 +        max_scroll_amount: None,
 +    });
 +    let mut f = Fixture::with_config(config);

@@ -35,11 +35,11 @@
     "omz": {
       "flake": false,
       "locked": {
-        "lastModified": 1793101069,
-        "narHash": "sha256-m1KvdS2knKR8QGCwThO7JSrH7PAOR+hUWiEcS2t27t0=",
+        "lastModified": 1794830894,
+        "narHash": "sha256-UYJTlDS0bZvr2YPQ+fQHrOTvcwAfnlEjTyl3dU8G4dU=",
         "owner": "ohmyzsh",
         "repo": "ohmyzsh",
-        "rev": "17a2b4c3a5855524ad4772a17ada0dc474e2fdf3",
+        "rev": "c0140703a53eb0d22be44f7bac318d0baacc927c",
         "type": "github"
       },
       "original": {
@@ -51,11 +51,11 @@
     "powerlevel10k": {
       "flake": false,
       "locked": {
-        "lastModified": 1788728414,
-        "narHash": "sha256-B2Sq/V455mlvMOAv+K7vEyZy53kVdo576ZAMcvbJXgk=",
+        "lastModified": 1794589567,
+        "narHash": "sha256-fF53hKX23kdtoCHcErnKCiGpiNstDivUklgBmzgqg5Q=",
         "owner": "romkatv",
         "repo": "powerlevel10k",
-        "rev": "d05a1b00f9a61f9578bf9dc19b8451942dde8734",
+        "rev": "64df59615df306c7a8bb37d0a5a1ebc46337dfb1",
         "type": "github"
       },
       "original": {
@@ -129,11 +129,11 @@
     "zinit": {
       "flake": false,
       "locked": {
-        "lastModified": 1793107552,
-        "narHash": "sha256-0E3m2xfJabnOTSWTxSqs3avPqTidxEnslJQ6JYp26Dw=",
+        "lastModified": 1794473548,
+        "narHash": "sha256-PNIPCI/OV4UetklI4Yk0pBQynr7pYt0Rz1uyabpwErM=",
         "owner": "zdharma-continuum",
         "repo": "zinit",
-        "rev": "cb4968123979cf073384e93aa8066d8fd450580f",
+        "rev": "d7b10fcab51ea034aa7df5d241604b3e6bf46449",
         "type": "github"
       },
       "original": {

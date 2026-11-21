@@ -9,7 +9,7 @@
 # Derived from niri (GPL-3.0-only). This patch backports 0WD0's vertical
 # layout feature series to niri main. It also provides main-axis-independent
 # physical focus and movement actions for horizontal and vertical layouts.
-# Rebased onto niri a8562a1 (2026-10-31); wheel handling adapted to BoundAction/pass_through.
+# Rebased onto niri 689c1e9; wheel handling adapted to BoundAction/pass_through.
 diff --git a/docs/wiki/Configuration:-Gestures.md b/docs/wiki/Configuration:-Gestures.md
 index 24e2b2a..71740ff 100644
 --- a/docs/wiki/Configuration:-Gestures.md
@@ -631,11 +631,12 @@ index b24ff39..c9df794 100644
  use smithay::backend::input::{
      AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device, DeviceCapability, Event,
      GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _,
-@@ -20,6 +20,7 @@ use smithay::backend::input::{
+@@ -20,7 +20,7 @@ use smithay::backend::input::{
      TabletToolTipState, TouchEvent,
  };
  use smithay::backend::libinput::LibinputInputBackend;
-+use smithay::desktop::Window;
+-use smithay::desktop::layer_map_for_output;
++use smithay::desktop::{layer_map_for_output, Window};
  use smithay::input::dnd::DnDGrab;
  use smithay::input::keyboard::{keysyms, KeyboardSource, Keysym, Layout, ModifiersState};
  use smithay::input::pointer::{
@@ -647,10 +648,12 @@ index b24ff39..c9df794 100644
  use self::move_grab::MoveGrab;
  use self::pick_color_grab::PickColorGrab;
  use self::pick_window_grab::PickWindowGrab;
-@@ -50,6 +52,7 @@ use self::resize_grab::ResizeGrab;
+@@ -50,8 +52,9 @@ use self::resize_grab::ResizeGrab;
  use self::spatial_movement_grab::SpatialMovementGrab;
  #[cfg(feature = "dbus")]
  use crate::dbus::freedesktop_a11y::KbMonBlock;
+ #[cfg(feature = "dbus")]
+ use crate::dbus::gnome_shell::GlobalShortcutsPortalBinds;
 +use crate::layout::axis::PhysicalAxis;
  use crate::layout::scrolling::ScrollDirection;
  use crate::layout::{ActivateWindow, LayoutElement as _};
@@ -4018,52 +4021,38 @@ index 4f462c6..86d3fd7 100644
                          // Round to physical pixels.
                          if round {
                              pos = pos.to_physical_precise_round(scale).to_logical(scale);
-@@ -2463,19 +2835,32 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2463,25 +2835,26 @@ impl<W: LayoutElement> ScrollingSpace<W> {
      }
  
      pub fn tiles_with_ipc_layouts(&self) -> impl Iterator<Item = (&Tile<W>, WindowLayout)> {
--        self.columns
--            .iter()
--            .enumerate()
--            .flat_map(move |(col_idx, col)| {
--                col.tiles().enumerate().map(move |(tile_idx, (tile, _))| {
--                    let layout = WindowLayout {
--                        // Our indices are 1-based, consistent with the actions.
--                        pos_in_scrolling_layout: Some((col_idx + 1, tile_idx + 1)),
--                        ..tile.ipc_layout_template()
--                    };
--                    (tile, layout)
--                })
--            })
-+        let scale = self.scale;
+         let scale = self.scale;
 +        let axis = self.axis();
-+        let view_off = Point::from((-self.view_main_pos(), 0.));
-+
-+        let column_mains = self.column_main_positions(self.data.iter().copied());
-+        zip(self.columns.iter(), column_mains).enumerate().flat_map(
-+            move |(col_idx, (col, column_main))| {
-+                let column_offset = main_space_vec(column_main);
-+                col.tiles()
-+                    .enumerate()
-+                    .map(move |(tile_idx, (tile, tile_off))| {
-+                        let pos = view_off + column_offset + tile_off;
-+                        let pos = axis.point_out(pos);
-+                        // Round to physical pixels.
-+                        let pos = pos.to_physical_precise_round(scale).to_logical(scale);
-+
-+                        let layout = WindowLayout {
-+                            tile_pos_in_workspace_view: Some(pos.into()),
-+                            // Our indices are 1-based, consistent with the actions.
-+                            pos_in_scrolling_layout: Some((col_idx + 1, tile_idx + 1)),
-+                            ..tile.ipc_layout_template()
-+                        };
-+                        (tile, layout)
-+                    })
-+            },
-+        )
-     }
+         let view = Rectangle::from_size(self.view_size);
+         // Use the stationary view offset, consistent with how moving floating windows doesn't spam
+         // the IPC in progress.
+-        let view_pos = self.column_x(self.active_column_idx) + self.view_offset.stationary();
++        let view_pos = self.column_main_pos(self.active_column_idx) + self.view_offset.stationary();
  
-     pub(super) fn insert_hint_area(
+         self.columns
+             .iter()
+-            .zip(self.column_xs(self.data.iter().copied()))
++            .zip(self.column_main_positions(self.data.iter().copied()))
+             .enumerate()
+-            .flat_map(move |(col_idx, (col, col_x))| {
++            .flat_map(move |(col_idx, (col, column_main))| {
+                 // Do not include animated render offset here consistently with floating.
+-                let col_off = Point::from((col_x - view_pos, 0.));
++                let col_off = main_space_vec(column_main - view_pos);
+ 
+                 col.tiles()
+                     .enumerate()
+                     .map(move |(tile_idx, (tile, tile_off))| {
+                         // Do not include animated render offset here consistently with floating.
+-                        let pos = col_off + tile_off;
++                        let pos = axis.point_out(col_off + tile_off);
+                         // Round to physical pixels.
+                         let pos = pos.to_physical_precise_round(scale).to_logical(scale);
+ 
 @@ -2490,7 +2875,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                          self.working_area.size.h - self.options.layout.gaps * 2.,
                      ));

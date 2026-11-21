@@ -5,7 +5,8 @@ usage() {
   cat >&2 <<'EOF'
 Usage: nixpkgs_src.sh
 
-Print the nixpkgs source path pointed to by $NIX_PATH (expects an entry like: nixpkgs=/nix/store/...-source).
+Print the nixpkgs source path pointed to by $NIX_PATH.
+Accepts local paths and references such as nixpkgs=flake:nixpkgs.
 EOF
 }
 
@@ -21,16 +22,8 @@ if [[ -z "$nix_path" ]]; then
 fi
 
 nixpkgs_src="$(
-  printf '%s' "$nix_path" \
-    | tr ':' '\n' \
-    | sed -n 's/^nixpkgs=//p' \
-    | head -n 1
+  nix eval --impure --raw --expr 'builtins.toString (builtins.findFile builtins.nixPath "nixpkgs")'
 )"
-
-if [[ -z "$nixpkgs_src" ]]; then
-  echo "error: NIX_PATH does not contain a nixpkgs=... entry" >&2
-  exit 1
-fi
 
 if [[ ! -d "$nixpkgs_src" ]]; then
   echo "error: nixpkgs source path does not exist: $nixpkgs_src" >&2
