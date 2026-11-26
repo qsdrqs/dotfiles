@@ -211,14 +211,14 @@ Unless the user explicitly authorizes version control operations, do not attempt
 
 ### Numeric Statistics
 
-**ALWAYS use the Python interpreter for numeric/statistical tasks.**
+**ALWAYS use tools (e.g., Python or a built-in evaluator) for numeric/statistical tasks.**
 
-Compute counts, statistics, aggregations, and calculations in Python, and
+Compute counts, statistics, aggregations, and calculations with tools, and
 report those computed results. Do not substitute mental arithmetic, manual
 counting, or eyeballing, even when the result seems obvious.
 
 Example: to report how many files changed, obtain the changed-file list and
-count it in Python instead of manually counting entries in the diff.
+count it with a tool instead of manually counting entries in the diff.
 
 ## Dependency Management
 

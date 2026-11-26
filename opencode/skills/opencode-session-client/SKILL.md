@@ -1,13 +1,13 @@
 ---
 name: opencode-session-client
-description: 'Drive opencode 2 sessions from the shell with the opencode2 CLI: send a prompt and wait for the reply, list/create/delete sessions, read past messages, and export a session (JSON) or render it as a readable markdown transcript. Use when the user asks to talk to / message an opencode session, send a prompt and wait, list or manage sessions, or dump/export a session. Triggers: "send message to opencode session", "talk to opencode session", "wait for opencode reply", "list opencode sessions", "export session", "dump session". Only the opencode2 binary; no scripts. Do NOT use for parallel multi-agent orchestration - use the agent-team skill.'
+description: 'Drive opencode 2 sessions from the shell with the opencode2 CLI: send a prompt and wait for the reply, list/create/delete sessions, read past messages, and export a session as JSON or readable Markdown. Includes a helper to export the current session using OPENCODE_SESSION_ID. Use when the user asks to talk to / message an opencode session, send a prompt and wait, list or manage sessions, or dump/export a session. Triggers: "send message to opencode session", "talk to opencode session", "wait for opencode reply", "list opencode sessions", "export session", "dump session". Do NOT use for parallel multi-agent orchestration - use the agent-team skill.'
 ---
 
 # OpenCode Session Client (V2)
 
-A doc-only skill: everything is done with the `opencode2` CLI. There is no
-helper script, because the CLI and its built-in `api` subcommand already cover
-session management, prompting, waiting, reading, and exporting.
+Use the `opencode2` CLI for session management, prompting, waiting, reading, and
+exporting. The bundled `scripts/export_session.py` wraps session export for
+quick current-session JSON or Markdown output.
 
 ## When to Use
 
@@ -22,24 +22,42 @@ session management, prompting, waiting, reading, and exporting.
 
 If you need to **orchestrate a team of opencode workers in parallel**, use
 the separate `agent-team` skill instead. This skill is the simpler "single
-session, send + poll" primitive.
+session, send + wait" primitive.
 
 ## Prerequisites
 
-- `opencode2` is installed and the background service is running. Verify:
+- Check the installed CLI version and background service:
   ```bash
+  opencode2 --version
   opencode2 service status
-  # -> http://127.0.0.1:49374
   ```
-- The API is healthy:
+- Verify API connectivity and server version:
   ```bash
-  opencode2 api get /api/health
-  # -> {"healthy":true,"version":"0.0.0-beta-...","pid":...}
+  opencode2 api get /api/info
+  # -> {"version":"2.3.2","pid":...,"hostname":...,"urls":[...],...}
   ```
 
 No port, host, or auth flags are needed for the local background service:
 `opencode2` discovers it automatically. Use `--server URL` only for a custom
 or remote server.
+
+The examples below use the V2.3.2 contract. For a different installed version,
+inspect its help and running server's OpenAPI document before adapting commands:
+
+```bash
+opencode2 api --help
+opencode2 session --help
+opencode2 api get /openapi.json > openapi.json
+jq '.paths | with_entries(select(.key | contains("/session")))' openapi.json
+```
+
+The published [API reference](https://opencode.ai/docs/api) describes the current
+release; the running server's schema identifies the routes available locally.
+`opencode2 api` accepts either HTTP method + path or an OpenAPI operation ID:
+
+```bash
+opencode2 api session.list --param limit=10
+```
 
 ## Quick Start
 
@@ -47,19 +65,23 @@ or remote server.
 
 ```bash
 opencode2 api get "/api/session?limit=10"
-# -> {"data":[{id,title,agent,model,location,...}], "cursor":{...}}
+# -> {"data":[{id,title,agent,model,location,...}], "cursor":{"previous":...,"next":...}}
 ```
 
 Filter by working directory to find sessions for a specific project:
 
 ```bash
-opencode2 api get "/api/session?directory=/home/user/my-project"
+opencode2 api session.list --param directory=/path/to/project --param limit=10
 ```
+
+Session lists are paginated (default: newest 50). Use `order=desc` or `asc`
+on the first page, then pass the opaque `cursor.next` with `--param cursor=...`
+to continue in that order. Stop when `cursor.next` is absent or null.
 
 ### 2. Send a prompt to a session and wait for the reply
 
 ```bash
-opencode2 run --session ses_26279da23ffeR5gUrvp7A9OBq6 "Summarize the last test run."
+opencode2 run --session ses_xxx "Summarize the last test run."
 # -> build · provider/model ...
 #    The last test run had 42 passing and 3 failing...
 ```
@@ -71,10 +93,15 @@ opencode2 run --session ses_26279da23ffeR5gUrvp7A9OBq6 "Summarize the last test 
 
 ```bash
 SES=$(opencode2 api post /api/session --data '{}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["id"])')
-echo "$SES"  # -> ses_241c32a2dffeYaEeSJJ0tTK4dU
+echo "$SES"  # -> ses_...
 opencode2 run --session "$SES" "Hello, who are you?"
-opencode2 api delete /api/session/$SES   # cleanup
+opencode2 api delete "/api/session/$SES"   # cleanup
 ```
+
+An empty create body uses the caller's location. Set
+`"location":{"directory":"/path/to/project"}` in the body to choose a project.
+Delete only a session whose removal is requested, or a disposable session
+created for the task.
 
 ## Common Tasks
 
@@ -84,8 +111,8 @@ opencode2 api delete /api/session/$SES   # cleanup
 opencode2 run --session ses_xxx "what is in this directory?"
 ```
 
-By default only the final response text (plus a small header line) is printed.
-Other flags:
+Default output includes assistant text, step headers, and tool output. Other
+flags:
 
 | Flag | Meaning |
 |---|---|
@@ -93,7 +120,7 @@ Other flags:
 | `--agent NAME` | Route through a specific agent (`build`, `explore`, etc.) |
 | `--model provider/model#variant` | Override the model (`providerID/modelID[#variant]`) |
 | `--file PATH` | Attach a file to the prompt |
-| `--title TITLE` | Set the session title |
+| `--title TITLE` | Set the title of a newly created session |
 | `--thinking` | Also print thinking/reasoning blocks |
 | `--fork` | Fork the session before continuing |
 | `--continue, -c` | Continue the last session instead of `--session` |
@@ -114,8 +141,12 @@ opencode2 run --session ses_xxx --file tests/data.csv \
 `--format json` emits one JSON object per line. Text parts look like:
 
 ```json
-{"type":"text","timestamp":...,"sessionID":"ses_xxx","part":{"type":"text","text":"..."}}
+{"type":"text","timestamp":0,"sessionID":"ses_xxx","part":{"type":"text","text":"..."}}
 ```
+
+The CLI JSONL stream uses `.part`; projected messages read through the API use
+`.content`. Check the command's exit status and any `type:"error"` events when
+determining whether the run succeeded.
 
 Extract all assistant text:
 
@@ -139,39 +170,55 @@ block on the reply:
 
 ```bash
 opencode2 api post /api/session/ses_xxx/prompt --data '{"text":"Run pytest and report results."}'
-# -> {"data":{"id":"msg_...","type":"user",...}}   (queued)
+# -> {"data":{"id":"msg_...","sessionID":"ses_xxx","type":"user","payload":{"text":"..."},"delivery":...,"time":{...}}}
 ```
 
-Wait for the session to finish (blocks server-side, returns when idle):
+The response is an admitted inbox item, not an assistant reply. Use
+`"delivery":"queue"` to queue a follow-up, or `"delivery":"steer"` to steer
+active execution. `"resume":false` admits input without starting execution.
+
+Wait for the session agent loop to become idle (HTTP 204, no response body):
 
 ```bash
-opencode2 api post /api/session/ses_xxx/wait
+opencode2 api post /api/experimental/session/ses_xxx/wait
 ```
 
-Then read the results:
+`wait` observes loop idleness; it does not establish successful completion or
+wait for all background jobs. Prefer `run` for a synchronous prompt that also
+waits for its background work. With the asynchronous API, read messages and
+their outcome/error fields after waiting.
+
+Then read the newest messages:
 
 ```bash
-opencode2 api get /api/session/ses_xxx/message
+opencode2 api get "/api/session/ses_xxx/message?order=desc&limit=20"
 ```
 
 ### Read past messages
 
 ```bash
 opencode2 api get /api/session/ses_xxx/message
-# -> {"data":[{id,type:"user"|"assistant",agent,model,content:[...]}, ...]}
+# -> {"data":[...], "cursor":{"previous":...,"next":...}}
 ```
 
-Extract only the latest assistant text with jq:
+Extract the latest assistant message's text with jq:
 
 ```bash
-opencode2 api get /api/session/ses_xxx/message | jq -r '
-  .data[] | select(.type == "assistant")
-       | .content[] | select(.type == "text") | .text
-' | tail -n 5
+opencode2 api session.message.list \
+  --param sessionID=ses_xxx --param type=assistant --param order=desc --param limit=1 |
+  jq -r '.data[] | .content[] | select(.type == "text") | .text'
 ```
 
-Note the V2 message shape: top-level `type` (not `role`) and `content`
-array (not `parts`).
+V2 messages use top-level `type` (not `role`). User messages have a flat `text`
+field; assistant messages have a `content` array (not `parts`). Other types
+include system, synthetic, compaction, and idle markers. An idle marker records
+`outcome` (`succeeded`, `failed`, or `interrupted`) and may include `error`.
+
+The message endpoint returns a page, not the whole transcript. Use
+`order=asc`/`desc` on the first page; subsequent requests use `cursor.next`
+without `order`, retaining the same `type` filter. For a complete transcript,
+use session export below. A latest assistant message with only reasoning or
+tool content yields no text in the extraction above.
 
 ### List agents and models
 
@@ -182,40 +229,45 @@ opencode2 models               # available models (pick providerID/modelID from 
 
 ### Export a session transcript
 
+For the current session, run the bundled helper (paths below are relative to
+this skill's directory):
+
 ```bash
-opencode2 export ses_xxx > session.json
+python3 scripts/export_session.py > session.md
+python3 scripts/export_session.py --format json --sanitize > session.json
+python3 scripts/export_session.py ses_xxx > another-session.md
+```
+
+The helper uses `OPENCODE_SESSION_ID` by default, or accepts an explicit session
+ID. It requires Python 3 and `opencode2` on `PATH`. Markdown includes user and
+assistant text and skips reasoning, tools, and control messages. JSON preserves
+the complete CLI export. Output goes to stdout; CLI errors go to stderr and
+return a nonzero exit status.
+
+To export directly with the CLI:
+
+```bash
+opencode2 session export ses_xxx > session.json
 # -> {"info":{...},"messages":[...]}
 ```
 
-`--sanitize` redacts sensitive transcript and file data. The JSON shape is
+`opencode2 session export --sanitize ses_xxx` redacts sensitive transcript and
+file data. The JSON shape is
 `info` (metadata) plus `messages`. User messages carry a flat `text` field;
 assistant messages carry a `content` array with `text`, `reasoning`
 (thinking), and `tool` parts.
 
-Render it as a readable markdown transcript (drop thinking/tool noise) for
-offline reading or LLM re-analysis:
+The API route wraps that same document in `data`:
 
 ```bash
-opencode2 export ses_xxx | python3 -c '
-import json, sys
-doc = json.load(sys.stdin)
-for msg in doc["messages"]:
-    if msg["type"] == "user":
-        print("## user\n\n" + msg.get("text", "") + "\n")
-    else:
-        print("## " + (msg.get("agent") or "assistant") + "\n")
-        for part in msg.get("content", []):
-            if part["type"] == "text":
-                print(part["text"] + "\n")
-            # reasoning (thinking) and tool parts are skipped here;
-            # remove this filter to keep them
-'
+opencode2 api get /api/experimental/session/ses_xxx/export |
+  jq '.data' > session.json
 ```
 
 ### Find recent sessions (time-window filter)
 
-`export` has no time filter, but session list carries `time.created` (epoch
-ms), so filter locally:
+Session export has no time filter, but session list carries `time.created`
+(epoch ms), so filter each list page locally:
 
 ```bash
 opencode2 api get "/api/session?limit=100" | python3 -c '
@@ -227,30 +279,34 @@ for s in json.load(sys.stdin)["data"]:
 '
 ```
 
+Follow `cursor.next` for additional pages when the requested time window extends
+beyond this page.
+
 ## Endpoint Reference
 
 | Method | Path | Use |
 |---|---|---|
-| GET | `/api/health` | Health check |
+| GET | `/api/info` | Server connectivity and version |
 | GET | `/api/session` | List sessions (`?limit=`, `?directory=`, `?cursor=`, `?search=`...) |
 | POST | `/api/session` | Create session (`--data '{}'`) |
 | GET | `/api/session/{id}` | Get session |
 | DELETE | `/api/session/{id}` | Delete session |
 | POST | `/api/session/{id}/prompt` | Send message asynchronously (`--data '{"text":"..."}'`) |
-| POST | `/api/session/{id}/wait` | Block until the session is idle |
+| POST | `/api/experimental/session/{id}/wait` | Block until the session agent loop is idle (204) |
 | GET | `/api/session/{id}/message` | Read messages |
-| GET | `/api/session/{id}/export` | Export session |
+| GET | `/api/experimental/session/{id}/export` | Export session (`data` wrapper; `?sanitize=true`) |
 | GET | `/api/agent` | List agents |
 | POST | `/api/session/{id}/interrupt` | Interrupt running work |
 
-Query parameters go directly in the URL (`?limit=2`); the `--param` flag is
-unreliable in current beta builds.
+Query parameters can go directly in the URL (`?limit=2`) or use `--param`
+with operation IDs. Prefer `--param` for paths, search strings, and opaque
+cursors that need URL encoding.
 
 ## Cheat Sheet
 
 ```text
 opencode2 service status                                        # is the service up?
-opencode2 api get /api/health                                   # server health
+opencode2 api get /api/info                                     # server connectivity
 opencode2 api get "/api/session?limit=10"                       # list sessions
 opencode2 api get "/api/session?directory=/path"                # list sessions by dir
 opencode2 api post /api/session --data '{}'                     # create session
@@ -259,9 +315,9 @@ opencode2 run --session ses_xxx "prompt"                        # send + wait (c
 opencode2 run --session ses_xxx --format json "prompt"          # send + wait (machine-readable)
 opencode2 run -c "prompt"                                       # continue last session
 opencode2 api post /api/session/ses_xxx/prompt --data '{"text":"prompt"}'  # async send
-opencode2 api post /api/session/ses_xxx/wait                    # wait until idle
+opencode2 api post /api/experimental/session/ses_xxx/wait       # wait until loop idle
 opencode2 api get /api/session/ses_xxx/message                  # read messages
-opencode2 export ses_xxx                                        # export transcript
+opencode2 session export ses_xxx                                # export transcript
 opencode2 models                                                # list models
 opencode2 api get /api/agent                                    # list agents
 ```
@@ -271,7 +327,8 @@ opencode2 api get /api/agent                                    # list agents
 - **Do NOT** use this skill to orchestrate multiple workers - use `agent-team`.
 - **Do NOT** call `opencode2 run --session` on the session your own agent is
   currently running in - you would be waiting for yourself.
+- **Do NOT** wait on your own active session through the `wait` endpoint either.
 - **Do NOT** poll `/api/session/{id}/message` in a busy loop to detect
   completion - use `run` (blocks until done) or `prompt` + `wait`.
-- **Do NOT** rely on `--param` for query parameters in beta builds - put them
-  in the URL instead (e.g. `?limit=2`).
+- **Do NOT** treat a single message/list page as complete history, or an idle
+  loop as proof that all background work succeeded.

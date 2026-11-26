@@ -49,6 +49,7 @@ in
     nix-serve-ng
     tree-sitter
     bubblewrap
+    keepassxc
   ];
 
   environment.variables = {

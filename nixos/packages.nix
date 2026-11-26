@@ -59,6 +59,7 @@
       stdenv,
       lib,
       kernel,
+      kernelModuleMakeFlags,
       python3,
     }:
     stdenv.mkDerivation {
@@ -88,6 +89,7 @@
         EOF
 
         make -C ${kernel.dev}/lib/modules/${kernel.modDirVersion}/build \
+          ${lib.escapeShellArgs kernelModuleMakeFlags} \
           M=$(pwd)/build W=1 KCFLAGS=-Werror modules
 
         runHook postBuild
