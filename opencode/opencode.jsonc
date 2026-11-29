@@ -120,6 +120,7 @@
           "limit": { "context": 1050000, "input": 872000, "output": 128000 }
         },
         "gpt-6-astra": {
+          "limit": { "context": 1050000, "input": 872000, "output": 128000 },
           "body": {
             "access_programs": { "cyber": "daybreak_blue" }
           }
