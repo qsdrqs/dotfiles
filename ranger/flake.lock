@@ -19,11 +19,11 @@
     "ranger": {
       "flake": false,
       "locked": {
-        "lastModified": 1788953879,
-        "narHash": "sha256-y5b0NqOGGjNNbk40PJ62tMymCP03MB3UbJ5299MTQCw=",
+        "lastModified": 1795716021,
+        "narHash": "sha256-tmwhDAdxDCvsFetu6a2Zk0oA/vhzASTnFuZRM8CEmdk=",
         "owner": "ranger",
         "repo": "ranger",
-        "rev": "46e957af9762dd2fcaabfbef4d3c45c16edd1184",
+        "rev": "4bd20bb023bcbaddb03a5bf6680817fc8a68d9e8",
         "type": "github"
       },
       "original": {

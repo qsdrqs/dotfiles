@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Source: https://github.com/niri-wm/niri/pull/4550
 # Commit: 4da66421fe745aed1d6442b844ff20aa3ac7ebe6
-# Base: niri 45739bc with the local feature patch stack.
+# Base: niri 0e0d706 with the local feature patch stack.
 diff --git a/src/backend/mod.rs b/src/backend/mod.rs
+index fc3aae4..4e8ae96 100644
 --- a/src/backend/mod.rs
 +++ b/src/backend/mod.rs
-@@ -6,6 +6,7 @@
+@@ -6,6 +6,7 @@ use niri_config::{Config, ModKey};
  use smithay::backend::allocator::dmabuf::Dmabuf;
  use smithay::backend::drm::DrmNode;
  use smithay::backend::renderer::gles::GlesRenderer;
@@ -13,7 +14,7 @@ diff --git a/src/backend/mod.rs b/src/backend/mod.rs
  use smithay::output::Output;
  use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
  
-@@ -73,6 +74,24 @@
+@@ -73,6 +74,24 @@ impl OutputId {
  }
  
  impl Backend {
@@ -39,9 +40,10 @@ diff --git a/src/backend/mod.rs b/src/backend/mod.rs
          let _span = tracy_client::span!("Backend::init");
          match self {
 diff --git a/src/backend/tty.rs b/src/backend/tty.rs
+index f21e1e3..ad70faf 100644
 --- a/src/backend/tty.rs
 +++ b/src/backend/tty.rs
-@@ -31,8 +31,8 @@
+@@ -32,8 +32,8 @@ use smithay::backend::input::InputTime;
  use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
  use smithay::backend::renderer::gles::GlesRenderer;
  use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
@@ -52,7 +54,7 @@ diff --git a/src/backend/tty.rs b/src/backend/tty.rs
  use smithay::backend::session::libseat::LibSeatSession;
  use smithay::backend::session::{Event as SessionEvent, Session};
  use smithay::backend::udev::{self, UdevBackend, UdevEvent};
-@@ -1885,6 +1885,28 @@
+@@ -1878,6 +1878,28 @@ impl Tty {
          Some(f(renderer.as_gles_renderer()))
      }
  
@@ -82,24 +84,26 @@ diff --git a/src/backend/tty.rs b/src/backend/tty.rs
          // Only meaningful while the primary renderer exists.
          self.gpu_manager
 diff --git a/src/niri.rs b/src/niri.rs
+index 10934b0..e99e0ac 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -2747,6 +2747,11 @@
+@@ -2906,6 +2906,11 @@ impl Niri {
                  Timer::from_duration(Duration::from_secs(1)),
                  |_, _, state| {
-                     state.niri.send_frame_callbacks_on_fallback_timer();
+                     let throttle_fps = state.niri.send_throttle_frame_callbacks();
 +                    // Cache maintenance must not depend on frame production:
 +                    // there may be no active outputs, but clients can still
 +                    // import and destroy buffers. Only dead entries are freed;
 +                    // live surface textures and frame callback policy stay intact.
 +                    state.backend.cleanup_texture_cache();
-                     TimeoutAction::ToDuration(Duration::from_secs(1))
-                 },
-             )
+                     // Keep this timer running at least once a second.
+                     let secs = 1. / f64::max(throttle_fps, 1.);
+                     TimeoutAction::ToDuration(Duration::from_secs_f64(secs))
 diff --git a/src/tests/mod.rs b/src/tests/mod.rs
+index ac84c9c..c838e17 100644
 --- a/src/tests/mod.rs
 +++ b/src/tests/mod.rs
-@@ -11,6 +11,7 @@
+@@ -11,6 +11,7 @@ mod floating;
  mod fullscreen;
  mod layer_shell;
  mod remove_output;
@@ -109,6 +113,7 @@ diff --git a/src/tests/mod.rs b/src/tests/mod.rs
  mod virtual_output;
 diff --git a/src/tests/renderer_cleanup.rs b/src/tests/renderer_cleanup.rs
 new file mode 100644
+index 0000000..2f016d0
 --- /dev/null
 +++ b/src/tests/renderer_cleanup.rs
 @@ -0,0 +1,84 @@

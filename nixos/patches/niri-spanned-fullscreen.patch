@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Title: Independent fullscreen spanning connected outputs
 diff --git a/docs/wiki/Configuration:-Key-Bindings.md b/docs/wiki/Configuration:-Key-Bindings.md
+index 5ad3dbc..b2f6f74 100644
 --- a/docs/wiki/Configuration:-Key-Bindings.md
 +++ b/docs/wiki/Configuration:-Key-Bindings.md
-@@ -320,6 +320,25 @@
+@@ -451,6 +451,25 @@ binds {
  }
  ```
  
@@ -30,9 +31,10 @@ diff --git a/docs/wiki/Configuration:-Key-Bindings.md b/docs/wiki/Configuration:
  
  <sup>Since: 0.1.6</sup>
 diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index 41ad231..009782b 100644
 --- a/niri-config/src/binds.rs
 +++ b/niri-config/src/binds.rs
-@@ -153,6 +153,7 @@
+@@ -288,6 +288,7 @@ pub enum Action {
      #[knuffel(skip)]
      CloseWindowById(u64),
      FullscreenWindow,
@@ -40,7 +42,7 @@ diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
      #[knuffel(skip)]
      FullscreenWindowById(u64),
      ToggleWindowedFullscreen,
-@@ -448,6 +449,9 @@
+@@ -630,6 +631,9 @@ impl From<niri_ipc::Action> for Action {
              niri_ipc::Action::CloseWindow { id: None } => Self::CloseWindow,
              niri_ipc::Action::CloseWindow { id: Some(id) } => Self::CloseWindowById(id),
              niri_ipc::Action::FullscreenWindow { id: None } => Self::FullscreenWindow,
@@ -51,9 +53,10 @@ diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
              niri_ipc::Action::ToggleWindowedFullscreen { id: None } => {
                  Self::ToggleWindowedFullscreen
 diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 401f29f..025bec1 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
-@@ -327,6 +327,8 @@
+@@ -339,6 +339,8 @@ pub enum Action {
          #[cfg_attr(feature = "clap", arg(long))]
          id: Option<u64>,
      },
@@ -63,22 +66,24 @@ diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
      #[cfg_attr(
          feature = "clap",
 diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 951e94b..9493bda 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -1008,6 +1008,9 @@
-                 if let Some((_, mapped)) = window {
+@@ -1203,6 +1203,9 @@ impl State {
                      mapped.toplevel().send_close();
                  }
-+            }
+             }
 +            Action::FullscreenWindowAcrossMonitors => {
 +                self.niri.toggle_spanned_fullscreen();
-             }
++            }
              Action::FullscreenWindow => {
                  let focus = self.niri.layout.focus().map(|m| m.window.clone());
+                 if let Some(window) = focus {
 diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 872a74e..509afb4 100644
 --- a/src/layout/mod.rs
 +++ b/src/layout/mod.rs
-@@ -244,6 +244,9 @@
+@@ -243,6 +243,9 @@ pub trait LayoutElement {
      fn set_active_in_column(&mut self, active: bool);
      fn set_floating(&mut self, floating: bool);
      fn set_bounds(&self, bounds: Size<i32, Logical>);
@@ -88,7 +93,7 @@ diff --git a/src/layout/mod.rs b/src/layout/mod.rs
      fn is_ignoring_opacity_window_rule(&self) -> bool;
  
      fn is_urgent(&self) -> bool;
-@@ -1478,6 +1481,14 @@
+@@ -1476,6 +1479,14 @@ impl<W: LayoutElement> Layout<W> {
      /// layout where popups are normally kept constrained to the column width. This is used for
      /// IME popups where this is a more expected behavior.
      pub fn popup_target_rect(&self, window: &W::Id, overflow: bool) -> Rectangle<f64, Logical> {
@@ -104,9 +109,10 @@ diff --git a/src/layout/mod.rs b/src/layout/mod.rs
              if move_.tile.window().id() == window {
                  // Follow the scrolling layout logic.
 diff --git a/src/lib.rs b/src/lib.rs
+index d516838..cc05f0a 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -21,6 +21,7 @@
+@@ -21,6 +21,7 @@ pub mod render_helpers;
  pub mod rubber_band;
  #[cfg(feature = "xdp-gnome-screencast")]
  pub mod screencasting;
@@ -115,9 +121,10 @@ diff --git a/src/lib.rs b/src/lib.rs
  pub mod utils;
  pub mod window;
 diff --git a/src/niri.rs b/src/niri.rs
+index 90bb982..10934b0 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -176,6 +176,7 @@
+@@ -180,6 +180,7 @@ use crate::render_helpers::{
  };
  #[cfg(feature = "xdp-gnome-screencast")]
  use crate::screencasting::Screencasting;
@@ -125,7 +132,7 @@ diff --git a/src/niri.rs b/src/niri.rs
  use crate::ui::config_error_notification::ConfigErrorNotification;
  use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
  use crate::ui::hotkey_overlay::HotkeyOverlay;
-@@ -246,6 +247,7 @@
+@@ -252,6 +253,7 @@ pub struct Niri {
      // Each workspace corresponds to a Space. Each workspace generally has one Output mapped to it,
      // however it may have none (when there are no outputs connected) or multiple (when mirroring).
      pub layout: Layout<Mapped>,
@@ -133,7 +140,7 @@ diff --git a/src/niri.rs b/src/niri.rs
  
      // This space does not actually contain any windows, but all outputs are mapped into it
      // according to their global position.
-@@ -2816,6 +2818,7 @@
+@@ -2978,6 +2980,7 @@ impl Niri {
              clock: animation_clock,
  
              layout,
@@ -141,7 +148,7 @@ diff --git a/src/niri.rs b/src/niri.rs
              global_space: Space::default(),
              sorted_outputs: Vec::default(),
              output_state: HashMap::new(),
-@@ -3472,7 +3475,7 @@
+@@ -3649,7 +3652,7 @@ impl Niri {
          }
  
          let mon = self.layout.monitor_for_output(output).unwrap();
@@ -150,18 +157,18 @@ diff --git a/src/niri.rs b/src/niri.rs
              return false;
          }
  
-@@ -3584,6 +3587,10 @@
- 
-         if self.is_sticky_obscured_under(output, pos_within_output) {
+@@ -3771,6 +3774,10 @@ impl Niri {
              return None;
-+        }
-+
-+        if let Some((mapped, _)) = self.spanned_fullscreen_for_output(output) {
-+            return Some(mapped);
          }
  
++        if let Some((mapped, _)) = self.spanned_fullscreen_for_output(output) {
++            return Some(mapped);
++        }
++
          if let Some((window, _loc)) = self
-@@ -3742,7 +3749,14 @@
+             .layout
+             .interactive_moved_window_under(output, pos_within_output)
+@@ -3985,7 +3992,14 @@ impl Niri {
  
          // When rendering above the top layer, we put the regular monitor elements first.
          // Otherwise, we will render all layer-shell pop-ups and the top layer on top.
@@ -177,7 +184,7 @@ diff --git a/src/niri.rs b/src/niri.rs
              under = under
                  .or_else(interactive_moved_window_under)
                  .or_else(window_under)
-@@ -4007,6 +4021,18 @@
+@@ -4254,6 +4268,18 @@ impl Niri {
  
      /// Schedules an immediate redraw if one is not already scheduled.
      pub fn queue_redraw(&mut self, output: &Output) {
@@ -196,7 +203,7 @@ diff --git a/src/niri.rs b/src/niri.rs
          let state = self.output_state.get_mut(output).unwrap();
          state.redraw_state = mem::take(&mut state.redraw_state).queue_redraw();
      }
-@@ -4327,6 +4353,7 @@
+@@ -4625,6 +4651,7 @@ impl Niri {
          };
  
          self.layout.refresh(layout_is_active);
@@ -204,11 +211,10 @@ diff --git a/src/niri.rs b/src/niri.rs
      }
  
      pub fn refresh_idle_inhibit(&mut self) {
-@@ -4694,6 +4721,24 @@
-         // The overlay layer elements go next.
+@@ -5049,6 +5076,24 @@ impl Niri {
          push_popups_from_layer!(Layer::Overlay);
          push_normal_from_layer!(Layer::Overlay);
-+
+ 
 +        if let Some((mapped, location)) = self.spanned_fullscreen_for_output(output) {
 +            let alpha = if mapped.is_ignoring_opacity_window_rule() {
 +                1.
@@ -226,10 +232,11 @@ diff --git a/src/niri.rs b/src/niri.rs
 +            push(backdrop);
 +            return;
 +        }
- 
++
          // When rendering above the top layer, we put the regular monitor elements first.
          // Otherwise, we will render all layer-shell pop-ups and the top layer on top.
-@@ -5131,16 +5176,23 @@
+         if mon.render_above_top_layer() {
+@@ -5626,16 +5671,23 @@ impl Niri {
              );
          }
  
@@ -257,7 +264,7 @@ diff --git a/src/niri.rs b/src/niri.rs
  
              win.with_surfaces(|surface, states| {
                  let primary_scanout_output = states
-@@ -5181,7 +5233,18 @@
+@@ -5676,7 +5728,18 @@ impl Niri {
                      output,
                      None,
                      render_element_states,
@@ -277,7 +284,7 @@ diff --git a/src/niri.rs b/src/niri.rs
                  );
              });
          }
-@@ -5277,13 +5340,21 @@
+@@ -5789,13 +5852,21 @@ impl Niri {
      ) {
          let _span = tracy_client::span!("Niri::send_dmabuf_feedbacks");
  
@@ -304,36 +311,37 @@ diff --git a/src/niri.rs b/src/niri.rs
                  |surface, _| {
                      select_dmabuf_feedback(
                          surface,
-@@ -5400,14 +5471,20 @@
+@@ -5950,18 +6021,26 @@ impl Niri {
  
          let frame_callback_time = get_monotonic_time();
  
 -        for mapped in self.layout.windows_for_output_mut(output) {
--            mapped.send_frame(
--                output,
--                frame_callback_time,
--                FRAME_CALLBACK_THROTTLE,
--                should_send,
--            );
--        }
 +        let span = self
 +            .spanned_fullscreen
 +            .as_ref()
 +            .filter(|span| span.covers_output(output));
 +        self.layout.with_windows_mut(|mapped, owner| {
-+            if owner == Some(output) || span.is_some_and(|span| span.window == mapped.window) {
-+                mapped.send_frame(
-+                    output,
-+                    frame_callback_time,
-+                    FRAME_CALLBACK_THROTTLE,
-+                    should_send,
-+                );
++            if owner != Some(output) && !span.is_some_and(|span| span.window == mapped.window) {
++                return;
 +            }
++
+             if mapped.is_window_cast_target() {
+                 ignore_primary_output.set(true);
+             } else if !monitors_active {
+                 // Don't normally send frame callbacks to windows when monitors are powered off.
+-                continue;
++                return;
+             }
+ 
+             mapped.send_frame(output, frame_callback_time, None, should_send);
+ 
+             ignore_primary_output.set(false);
+-        }
 +        });
  
-         for surface in layer_map_for_output(output).layers() {
-             surface.send_frame(
-@@ -5605,7 +5682,7 @@
+         // Everything else is never force-redrawn.
+         if !monitors_active {
+@@ -6149,7 +6228,7 @@ impl Niri {
              );
          }
  
@@ -342,8 +350,8 @@ diff --git a/src/niri.rs b/src/niri.rs
              mapped.window.take_presentation_feedback(
                  &mut feedback,
                  surface_primary_scanout_output,
-@@ -7042,7 +7119,11 @@
-         let current_focus = self.contents_under(pointer.current_location());
+@@ -7712,7 +7791,11 @@ impl Niri {
+         let current_focus = self.contents_under(prev_location);
  
          if let Some(output) = &new_focus.output {
 -            if current_focus.output.as_ref() != Some(output) {
@@ -355,7 +363,7 @@ diff --git a/src/niri.rs b/src/niri.rs
                  self.layout.focus_output(output);
              }
          }
-@@ -7360,6 +7441,7 @@
+@@ -8042,6 +8125,7 @@ niri_render_elements! {
  
  niri_render_elements! {
      OutputRenderElements<R> => {
@@ -365,6 +373,7 @@ diff --git a/src/niri.rs b/src/niri.rs
          LayerSurface = LayerSurfaceRenderElement<R>,
 diff --git a/src/spanned_fullscreen.rs b/src/spanned_fullscreen.rs
 new file mode 100644
+index 0000000..abc81b7
 --- /dev/null
 +++ b/src/spanned_fullscreen.rs
 @@ -0,0 +1,205 @@
@@ -574,17 +583,23 @@ new file mode 100644
 +    }
 +}
 diff --git a/src/tests/mod.rs b/src/tests/mod.rs
+index 0315b76..ac84c9c 100644
 --- a/src/tests/mod.rs
 +++ b/src/tests/mod.rs
-@@ -13,2 +13,3 @@
+@@ -11,6 +11,7 @@ mod floating;
+ mod fullscreen;
+ mod layer_shell;
  mod remove_output;
 +mod spanned_fullscreen;
  mod transactions;
+ mod virtual_output;
+ mod virtual_pointer;
 diff --git a/src/tests/spanned_fullscreen.rs b/src/tests/spanned_fullscreen.rs
 new file mode 100644
+index 0000000..ef54d77
 --- /dev/null
 +++ b/src/tests/spanned_fullscreen.rs
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,392 @@
 +use std::sync::atomic::Ordering;
 +use std::sync::Arc;
 +
@@ -659,7 +674,8 @@ new file mode 100644
 +    let under = f.niri().contents_under(Point::from((2500., 100.)));
 +    assert_eq!(under.window.as_ref().unwrap().0, window_id);
 +    assert!(under.surface.is_some());
-+    f.niri().handle_focus_follows_mouse(&under);
++    let prev_location = f.niri().seat.get_pointer().unwrap().current_location();
++    f.niri().handle_focus_follows_mouse(prev_location, &under);
 +    assert_eq!(f.niri().layout.active_output(), Some(&owner));
 +    assert!(f.niri().spanned_fullscreen.is_some());
 +    assert_eq!(
@@ -972,26 +988,27 @@ new file mode 100644
 +    window.surface.frame(&window.qh, done.clone());
 +    window.commit();
 +    f.double_roundtrip(id);
-+    f.niri().send_frame_callbacks(&second);
++    f.niri().send_frame_callbacks(&second, true);
 +    f.double_roundtrip(id);
 +    assert!(done.done.load(Ordering::Relaxed));
 +}
 diff --git a/src/window/mapped.rs b/src/window/mapped.rs
+index 8e75485..6172a0e 100644
 --- a/src/window/mapped.rs
 +++ b/src/window/mapped.rs
-@@ -120,6 +120,11 @@
- 
+@@ -121,6 +121,11 @@ pub struct Mapped {
      /// State for the logic to request a size once (for floating windows).
      request_size_once: Option<RequestSizeOnce>,
-+
+ 
 +    /// Fullscreen size covering multiple outputs, in window coordinates.
 +    fullscreen_span_size: Option<Size<i32, Logical>>,
 +    /// Single-output fullscreen size requested by the layout.
 +    fullscreen_base_size: Option<Size<i32, Logical>>,
- 
++
      /// Transaction that the next configure should take part in, if any.
      transaction_for_next_configure: Option<Transaction>,
-@@ -297,6 +302,8 @@
+ 
+@@ -301,6 +306,8 @@ impl Mapped {
              animate_serials: Vec::new(),
              animation_snapshot: None,
              request_size_once: None,
@@ -1000,13 +1017,10 @@ diff --git a/src/window/mapped.rs b/src/window/mapped.rs
              transaction_for_next_configure: None,
              pending_transactions: Vec::new(),
              interactive_resize: None,
-@@ -616,6 +623,18 @@
- impl Drop for Mapped {
-     fn drop(&mut self) {
-         remove_pre_commit_hook(self.toplevel().wl_surface(), &self.pre_commit_hook);
-+    }
-+}
-+
+@@ -619,6 +626,18 @@ impl Drop for Mapped {
+     }
+ }
+ 
 +impl Mapped {
 +    pub(crate) fn set_fullscreen_span_size(&mut self, size: Option<Size<i32, Logical>>) {
 +        if self.fullscreen_span_size == size {
@@ -1016,10 +1030,13 @@ diff --git a/src/window/mapped.rs b/src/window/mapped.rs
 +        if let Some(base_size) = self.fullscreen_base_size {
 +            self.request_size(base_size, SizingMode::Fullscreen, false, None);
 +        }
-     }
- }
++    }
++}
++
+ impl LayoutElement for Mapped {
+     type Id = Window;
  
-@@ -774,6 +793,15 @@
+@@ -782,6 +801,15 @@ impl LayoutElement for Mapped {
          animate: bool,
          transaction: Option<Transaction>,
      ) {
@@ -1035,7 +1052,7 @@ diff --git a/src/window/mapped.rs b/src/window/mapped.rs
          // Going into real fullscreen resets windowed fullscreen.
          if mode == SizingMode::Fullscreen {
              self.is_pending_windowed_fullscreen = false;
-@@ -826,6 +854,8 @@
+@@ -834,6 +862,8 @@ impl LayoutElement for Mapped {
      }
  
      fn request_size_once(&mut self, size: Size<i32, Logical>, animate: bool) {
@@ -1044,7 +1061,7 @@ diff --git a/src/window/mapped.rs b/src/window/mapped.rs
          // Assume that when calling this function, the window is going floating, so it can no
          // longer participate in any transactions with other windows.
          self.transaction_for_next_configure = None;
-@@ -1002,9 +1032,14 @@
+@@ -1010,11 +1040,16 @@ impl LayoutElement for Mapped {
      }
  
      fn set_bounds(&self, bounds: Size<i32, Logical>) {
@@ -1052,10 +1069,12 @@ diff --git a/src/window/mapped.rs b/src/window/mapped.rs
          self.toplevel().with_pending_state(|state| {
              state.bounds = Some(bounds);
          });
-+    }
-+
-+    fn fullscreen_span_size(&self) -> Option<Size<i32, Logical>> {
-+        self.fullscreen_span_size
      }
  
++    fn fullscreen_span_size(&self) -> Option<Size<i32, Logical>> {
++        self.fullscreen_span_size
++    }
++
      fn configure_intent(&self) -> ConfigureIntent {
+         let _span =
+             trace_span!("configure_intent", surface = ?self.toplevel().wl_surface().id()).entered();

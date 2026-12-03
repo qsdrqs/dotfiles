@@ -73,8 +73,7 @@ def find_accessibility_application(session, owner):
     """Find this KeePassXC process on the separate accessibility bus."""
     status = ("org.a11y.Bus", "/org/a11y/bus")
     enabled = get_property(session, status, "org.a11y.Status", "IsEnabled")
-    screen_reader = get_property(session, status, "org.a11y.Status", "ScreenReaderEnabled")
-    if not enabled and not screen_reader:
+    if not enabled:
         session.call_blocking(
             *status, DBUS_PROPERTIES, "Set", "ssv",
             ("org.a11y.Status", "IsEnabled", dbus.Boolean(True)), timeout=5,
@@ -89,7 +88,7 @@ def find_accessibility_application(session, owner):
     # Unique bus names are only meaningful on their own bus. Matching the PID
     # ties the accessibility application to the actual KeePassXC D-Bus owner.
     pid = connection_pid(session, owner)
-    deadline = time.monotonic() + 5 if not enabled and not screen_reader else None
+    deadline = time.monotonic() + 5 if not enabled else None
     while True:
         applications = accessible_call(accessibility, registry, "GetChildren")
         matches = []

@@ -272,6 +272,7 @@ in
         pkgs.bash
         pkgs.systemd # systemctl, journalctl
         pkgs.kmod # modprobe
+        pkgs.usbutils # usbreset
       ];
       serviceConfig = {
         ExecStart = ''${(pkgs.python3.withPackages python-packages)}/bin/python ${./scripts/rpi-wifi-watchdog.py} ${wifi-interface-internal} ${wifi-interface-external}'';

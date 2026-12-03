@@ -1,7 +1,8 @@
 {
   "plugins": [
     "opencode-claude-auth@latest",
-    "@slkiser/opencode-quota@latest"
+    "@slkiser/opencode-quota@latest",
+    "@anthonyhaussman/opencode-agy-auth@1.5.20-test.5"
     // "opencode-claude-auth",
     // "opencode-gemini-auth@latest",
     // "oh-my-opencode-slim",

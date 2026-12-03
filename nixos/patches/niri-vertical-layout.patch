@@ -9,7 +9,7 @@
 # Derived from niri (GPL-3.0-only). This patch backports 0WD0's vertical
 # layout feature series to niri main. It also provides main-axis-independent
 # physical focus and movement actions for horizontal and vertical layouts.
-# Rebased onto niri 689c1e9; wheel handling adapted to BoundAction/pass_through.
+# Rebased onto niri 0e0d706; wheel handling adapted to BoundAction/pass_through.
 diff --git a/docs/wiki/Configuration:-Gestures.md b/docs/wiki/Configuration:-Gestures.md
 index 24e2b2a..71740ff 100644
 --- a/docs/wiki/Configuration:-Gestures.md
@@ -36,7 +36,7 @@ index 24e2b2a..71740ff 100644
  ```kdl
  gestures {
 diff --git a/docs/wiki/Configuration:-Key-Bindings.md b/docs/wiki/Configuration:-Key-Bindings.md
-index a954fd4..f44c247 100644
+index 2a10e04..5ad3dbc 100644
 --- a/docs/wiki/Configuration:-Key-Bindings.md
 +++ b/docs/wiki/Configuration:-Key-Bindings.md
 @@ -226,6 +226,10 @@ binds {
@@ -268,13 +268,13 @@ index f9bb94a..0fdb762 100644
  
  <video controls src="https://github.com/user-attachments/assets/5f09c5b7-ff40-462b-8b9c-f1b8073a2cbb">
 diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
-index fff4817..9de121f 100644
+index a172ec5..41ad231 100644
 --- a/niri-config/src/binds.rs
 +++ b/niri-config/src/binds.rs
-@@ -295,6 +295,10 @@ pub enum Action {
-     FocusWindow(u64),
-     FocusWindowInColumn(#[knuffel(argument)] u8),
-     FocusWindowPrevious,
+@@ -318,6 +318,10 @@ pub enum Action {
+         #[knuffel(property(name = "scope"), default)] MruScope,
+         #[knuffel(property(name = "filter"), default)] MruFilter,
+     ),
 +    FocusLeft,
 +    FocusRight,
 +    FocusUp,
@@ -282,7 +282,7 @@ index fff4817..9de121f 100644
      FocusColumnLeft,
      #[knuffel(skip)]
      FocusColumnLeftUnderMouse,
-@@ -322,6 +326,10 @@ pub enum Action {
+@@ -345,6 +349,10 @@ pub enum Action {
      FocusWindowBottom,
      FocusWindowDownOrTop,
      FocusWindowUpOrBottom,
@@ -290,13 +290,13 @@ index fff4817..9de121f 100644
 +    MoveRight,
 +    MoveUp,
 +    MoveDown,
-     MoveColumnLeft,
-     MoveColumnRight,
-     MoveColumnToFirst,
-@@ -584,6 +592,10 @@ impl From<niri_ipc::Action> for Action {
-             niri_ipc::Action::FocusWindow { id } => Self::FocusWindow(id),
-             niri_ipc::Action::FocusWindowInColumn { index } => Self::FocusWindowInColumn(index),
-             niri_ipc::Action::FocusWindowPrevious {} => Self::FocusWindowPrevious,
+     MoveColumnLeft(#[knuffel(property(name = "focus"), default = true)] bool),
+     MoveColumnRight(#[knuffel(property(name = "focus"), default = true)] bool),
+     MoveColumnToFirst(#[knuffel(property(name = "focus"), default = true)] bool),
+@@ -670,6 +678,10 @@ impl From<niri_ipc::Action> for Action {
+                     Some(niri_ipc::RecentWindowsFilter::AppId) => MruFilter::AppId,
+                 },
+             ),
 +            niri_ipc::Action::FocusLeft {} => Self::FocusLeft,
 +            niri_ipc::Action::FocusRight {} => Self::FocusRight,
 +            niri_ipc::Action::FocusUp {} => Self::FocusUp,
@@ -304,7 +304,7 @@ index fff4817..9de121f 100644
              niri_ipc::Action::FocusColumnLeft {} => Self::FocusColumnLeft,
              niri_ipc::Action::FocusColumnRight {} => Self::FocusColumnRight,
              niri_ipc::Action::FocusColumnFirst {} => Self::FocusColumnFirst,
-@@ -607,6 +619,10 @@ impl From<niri_ipc::Action> for Action {
+@@ -693,6 +705,10 @@ impl From<niri_ipc::Action> for Action {
              niri_ipc::Action::FocusWindowBottom {} => Self::FocusWindowBottom,
              niri_ipc::Action::FocusWindowDownOrTop {} => Self::FocusWindowDownOrTop,
              niri_ipc::Action::FocusWindowUpOrBottom {} => Self::FocusWindowUpOrBottom,
@@ -312,9 +312,9 @@ index fff4817..9de121f 100644
 +            niri_ipc::Action::MoveRight {} => Self::MoveRight,
 +            niri_ipc::Action::MoveUp {} => Self::MoveUp,
 +            niri_ipc::Action::MoveDown {} => Self::MoveDown,
-             niri_ipc::Action::MoveColumnLeft {} => Self::MoveColumnLeft,
-             niri_ipc::Action::MoveColumnRight {} => Self::MoveColumnRight,
-             niri_ipc::Action::MoveColumnToFirst {} => Self::MoveColumnToFirst,
+             niri_ipc::Action::MoveColumnLeft { focus } => Self::MoveColumnLeft(focus),
+             niri_ipc::Action::MoveColumnRight { focus } => Self::MoveColumnRight(focus),
+             niri_ipc::Action::MoveColumnToFirst { focus } => Self::MoveColumnToFirst(focus),
 diff --git a/niri-config/src/layout.rs b/niri-config/src/layout.rs
 index dad9520..42609b7 100644
 --- a/niri-config/src/layout.rs
@@ -367,7 +367,7 @@ index dad9520..42609b7 100644
  where
      S: knuffel::traits::ErrorSpan,
 diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
-index 2d2cf11..f629c05 100644
+index 5dfa9a2..b69f91e 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
 @@ -1303,6 +1303,7 @@ mod tests {
@@ -378,7 +378,7 @@ index 2d2cf11..f629c05 100644
  
                  default-column-display "tabbed"
  
-@@ -1943,6 +1944,7 @@ mod tests {
+@@ -1947,6 +1948,7 @@ mod tests {
                          },
                      ),
                  },
@@ -387,13 +387,13 @@ index 2d2cf11..f629c05 100644
                      Proportion(
                          0.25,
 diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
-index f85a8b8..a67868e 100644
+index d4fbd85..401f29f 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
-@@ -367,6 +367,14 @@ pub enum Action {
+@@ -445,6 +445,14 @@ pub enum Action {
+         #[serde(default)]
+         filter: Option<RecentWindowsFilter>,
      },
-     /// Focus the previously focused window.
-     FocusWindowPrevious {},
 +    /// Focus the window in the physical direction to the left.
 +    FocusLeft {},
 +    /// Focus the window in the physical direction to the right.
@@ -405,7 +405,7 @@ index f85a8b8..a67868e 100644
      /// Focus the column to the left.
      FocusColumnLeft {},
      /// Focus the column to the right.
-@@ -419,6 +427,14 @@ pub enum Action {
+@@ -497,6 +505,14 @@ pub enum Action {
      FocusWindowDownOrTop {},
      /// Focus the window above or the bottommost window.
      FocusWindowUpOrBottom {},
@@ -418,10 +418,10 @@ index f85a8b8..a67868e 100644
 +    /// Move the focused window in the physical direction below.
 +    MoveDown {},
      /// Move the focused column to the left.
-     MoveColumnLeft {},
-     /// Move the focused column to the right.
+     MoveColumnLeft {
+         /// Whether the focus should follow the moved column.
 diff --git a/resources/default-config.kdl b/resources/default-config.kdl
-index 190e595..4c0d22f 100644
+index fe84667..8ad2756 100644
 --- a/resources/default-config.kdl
 +++ b/resources/default-config.kdl
 @@ -122,6 +122,12 @@ layout {
@@ -619,12 +619,12 @@ index 0000000..061fb75
 +    }
 +}
 diff --git a/src/input/mod.rs b/src/input/mod.rs
-index b24ff39..c9df794 100644
+index 04ef00a..951e94b 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
 @@ -10,7 +10,7 @@ use niri_config::{
-     Action, Bind, Binds, BoundAction, Config, Key, ModKey, Modifiers, MruDirection, SwitchBinds,
-     Trigger,
+     Action, Bind, Binds, BoundAction, Config, Key, ModKey, Modifiers, MruDirection, MruFilter,
+     MruScope, SwitchBinds, Trigger, WorkspaceReference,
  };
 -use niri_ipc::LayoutSwitchTarget;
 +use niri_ipc::{LayoutSwitchTarget, SizeChange};
@@ -640,7 +640,7 @@ index b24ff39..c9df794 100644
  use smithay::input::dnd::DnDGrab;
  use smithay::input::keyboard::{keysyms, KeyboardSource, Keysym, Layout, ModifiersState};
  use smithay::input::pointer::{
-@@ -43,6 +44,7 @@ use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerCons
+@@ -45,6 +45,7 @@ use smithay::wayland::shell::wlr_layer::{self, Layer};
  use smithay::wayland::virtual_keyboard::VirtualKeyboardDevice;
  use touch_overview_grab::TouchOverviewGrab;
  
@@ -648,9 +648,7 @@ index b24ff39..c9df794 100644
  use self::move_grab::MoveGrab;
  use self::pick_color_grab::PickColorGrab;
  use self::pick_window_grab::PickWindowGrab;
-@@ -50,8 +52,9 @@ use self::resize_grab::ResizeGrab;
- use self::spatial_movement_grab::SpatialMovementGrab;
- #[cfg(feature = "dbus")]
+@@ -54,6 +55,7 @@ use self::spatial_movement_grab::SpatialMovementGrab;
  use crate::dbus::freedesktop_a11y::KbMonBlock;
  #[cfg(feature = "dbus")]
  use crate::dbus::gnome_shell::GlobalShortcutsPortalBinds;
@@ -658,15 +656,15 @@ index b24ff39..c9df794 100644
  use crate::layout::scrolling::ScrollDirection;
  use crate::layout::{ActivateWindow, LayoutElement as _};
  use crate::niri::{CastTarget, Niri, PointerVisibility, State};
-@@ -58,6 +61,7 @@ use crate::ui::screenshot_ui::ScreenshotUi;
- use crate::utils::spawning::{spawn, spawn_sh};
- use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
+@@ -64,6 +66,7 @@ use crate::utils::{center, get_monotonic_time, with_toplevel_role, CastSessionId
+ use crate::window::mapped::MappedId;
+ use crate::window::Mapped;
  
 +mod axis_policy;
  pub mod backend_ext;
  pub mod click_grab;
  pub mod move_grab;
-@@ -287,6 +291,85 @@ impl State {
+@@ -312,6 +315,85 @@ impl State {
          }
      }
  
@@ -752,7 +750,7 @@ index b24ff39..c9df794 100644
      fn on_device_added(&mut self, device: impl Device) {
          if device.has_capability(DeviceCapability::TabletTool) {
              let tablet_seat = self.niri.seat.tablet_seat();
-@@ -1168,27 +1251,71 @@ impl State {
+@@ -1311,27 +1393,71 @@ impl State {
                      }
                  });
              }
@@ -796,7 +794,7 @@ index b24ff39..c9df794 100644
 +                    self.niri.queue_redraw_all();
 +                }
 +            }
-             Action::MoveColumnLeft => {
+             Action::MoveColumnLeft(focus) => {
                  if self.niri.screenshot_ui.is_open() {
 -                    self.niri.screenshot_ui.move_left();
 +                    self.apply_screenshot_move(
@@ -804,7 +802,7 @@ index b24ff39..c9df794 100644
 +                        false,
 +                    );
                  } else {
-                     self.niri.layout.move_left();
+                     self.niri.layout.move_left(focus);
                      self.maybe_warp_cursor_to_focus();
 +                    // FIXME: granular
 +                    self.niri.queue_redraw_all();
@@ -813,7 +811,7 @@ index b24ff39..c9df794 100644
 -                // FIXME: granular
 -                self.niri.queue_redraw_all();
              }
-             Action::MoveColumnRight => {
+             Action::MoveColumnRight(focus) => {
                  if self.niri.screenshot_ui.is_open() {
 -                    self.niri.screenshot_ui.move_right();
 +                    self.apply_screenshot_move(
@@ -821,7 +819,7 @@ index b24ff39..c9df794 100644
 +                        true,
 +                    );
                  } else {
-                     self.niri.layout.move_right();
+                     self.niri.layout.move_right(focus);
                      self.maybe_warp_cursor_to_focus();
 +                    // FIXME: granular
 +                    self.niri.queue_redraw_all();
@@ -830,9 +828,9 @@ index b24ff39..c9df794 100644
 -                // FIXME: granular
 -                self.niri.queue_redraw_all();
              }
-             Action::MoveColumnToFirst => {
-                 self.niri.layout.move_column_to_first();
-@@ -1204,7 +1331,10 @@ impl State {
+             Action::MoveColumnToFirst(focus) => {
+                 self.niri.layout.move_column_to_first(focus);
+@@ -1347,7 +1473,10 @@ impl State {
              }
              Action::MoveColumnLeftOrToMonitorLeft => {
                  if self.niri.screenshot_ui.is_open() {
@@ -844,14 +842,14 @@ index b24ff39..c9df794 100644
                  } else if let Some(output) = self.niri.output_left() {
                      if self.niri.layout.move_column_left_or_to_output(&output)
                          && !self.maybe_warp_cursor_to_focus_centered()
-@@ -1213,17 +1343,21 @@ impl State {
+@@ -1356,17 +1485,21 @@ impl State {
                      } else {
                          self.maybe_warp_cursor_to_focus();
                      }
 +                    // FIXME: granular
 +                    self.niri.queue_redraw_all();
                  } else {
-                     self.niri.layout.move_left();
+                     self.niri.layout.move_left(true);
                      self.maybe_warp_cursor_to_focus();
 +                    // FIXME: granular
 +                    self.niri.queue_redraw_all();
@@ -870,14 +868,14 @@ index b24ff39..c9df794 100644
                  } else if let Some(output) = self.niri.output_right() {
                      if self.niri.layout.move_column_right_or_to_output(&output)
                          && !self.maybe_warp_cursor_to_focus_centered()
-@@ -1232,55 +1366,66 @@ impl State {
+@@ -1375,55 +1508,66 @@ impl State {
                      } else {
                          self.maybe_warp_cursor_to_focus();
                      }
 +                    // FIXME: granular
 +                    self.niri.queue_redraw_all();
                  } else {
-                     self.niri.layout.move_right();
+                     self.niri.layout.move_right(true);
                      self.maybe_warp_cursor_to_focus();
 +                    // FIXME: granular
 +                    self.niri.queue_redraw_all();
@@ -886,7 +884,7 @@ index b24ff39..c9df794 100644
 -                // FIXME: granular
 -                self.niri.queue_redraw_all();
              }
-             Action::MoveWindowDown => {
+             Action::MoveWindowDown(focus) => {
                  if self.niri.screenshot_ui.is_open() {
 -                    self.niri.screenshot_ui.move_down();
 +                    self.apply_screenshot_move(
@@ -894,7 +892,7 @@ index b24ff39..c9df794 100644
 +                        true,
 +                    );
                  } else {
-                     self.niri.layout.move_down();
+                     self.niri.layout.move_down(focus);
                      self.maybe_warp_cursor_to_focus();
 +                    // FIXME: granular
 +                    self.niri.queue_redraw_all();
@@ -903,7 +901,7 @@ index b24ff39..c9df794 100644
 -                // FIXME: granular
 -                self.niri.queue_redraw_all();
              }
-             Action::MoveWindowUp => {
+             Action::MoveWindowUp(focus) => {
                  if self.niri.screenshot_ui.is_open() {
 -                    self.niri.screenshot_ui.move_up();
 +                    self.apply_screenshot_move(
@@ -911,7 +909,7 @@ index b24ff39..c9df794 100644
 +                        false,
 +                    );
                  } else {
-                     self.niri.layout.move_up();
+                     self.niri.layout.move_up(focus);
                      self.maybe_warp_cursor_to_focus();
 +                    // FIXME: granular
 +                    self.niri.queue_redraw_all();
@@ -954,7 +952,7 @@ index b24ff39..c9df794 100644
              }
              Action::ConsumeOrExpelWindowLeft => {
                  self.niri.layout.consume_or_expel_window_left(None);
-@@ -1316,6 +1461,34 @@ impl State {
+@@ -1457,6 +1601,34 @@ impl State {
                      self.niri.queue_redraw_all();
                  }
              }
@@ -989,7 +987,7 @@ index b24ff39..c9df794 100644
              Action::FocusColumnLeft => {
                  self.niri.layout.focus_left();
                  self.maybe_warp_cursor_to_focus();
-@@ -2244,20 +2417,22 @@ impl State {
+@@ -2368,20 +2540,22 @@ impl State {
              }
              Action::SetColumnWidth(change) => {
                  if self.niri.screenshot_ui.is_open() {
@@ -1020,7 +1018,7 @@ index b24ff39..c9df794 100644
                  } else {
                      self.niri.layout.set_window_width(None, change);
                  }
-@@ -2271,10 +2446,12 @@ impl State {
+@@ -2394,10 +2568,12 @@ impl State {
              }
              Action::SetWindowHeight(change) => {
                  if self.niri.screenshot_ui.is_open() {
@@ -1037,7 +1035,7 @@ index b24ff39..c9df794 100644
                  } else {
                      self.niri.layout.set_window_height(None, change);
                  }
-@@ -3129,6 +3306,7 @@ impl State {
+@@ -3350,6 +3526,7 @@ impl State {
                  if let Some((output, ws)) = self.niri.workspace_under_cursor(true) {
                      let ws_id = ws.id();
                      let ws_idx = self.niri.layout.find_workspace_by_id(ws_id).unwrap().0;
@@ -1045,7 +1043,7 @@ index b24ff39..c9df794 100644
  
                      self.niri.layout.focus_output(&output);
  
-@@ -3141,7 +3319,8 @@ impl State {
+@@ -3362,7 +3539,8 @@ impl State {
                      self.niri
                          .layout
                          .view_offset_gesture_begin(&output, Some(ws_idx), false);
@@ -1055,7 +1053,7 @@ index b24ff39..c9df794 100644
                      pointer.set_grab(self, grab, serial, Focus::Clear);
                      self.niri
                          .cursor_manager
-@@ -3172,6 +3351,7 @@ impl State {
+@@ -3393,6 +3571,7 @@ impl State {
  
                  if let Some((output, ws)) = output_ws {
                      let ws_id = ws.id();
@@ -1063,7 +1061,7 @@ index b24ff39..c9df794 100644
  
                      self.niri.layout.focus_output(&output);
  
-@@ -3181,7 +3361,8 @@ impl State {
+@@ -3402,7 +3581,8 @@ impl State {
                          button: button_code,
                          location,
                      };
@@ -1073,7 +1071,7 @@ index b24ff39..c9df794 100644
                      pointer.set_grab(self, grab, serial, Focus::Clear);
                      self.niri
                          .cursor_manager
-@@ -3428,6 +3609,10 @@ impl State {
+@@ -3649,6 +3829,10 @@ impl State {
              let mods = self.niri.seat.get_keyboard().unwrap().modifier_state();
              let modifiers = modifiers_from_state(mods);
              let use_builtin_bindings = should_handle_in_overview || is_mru_open;
@@ -1084,7 +1082,7 @@ index b24ff39..c9df794 100644
  
              if use_builtin_bindings
                  || self
-@@ -3438,41 +3623,52 @@ impl State {
+@@ -3659,41 +3843,52 @@ impl State {
                  let horizontal = horizontal_amount_v120.unwrap_or(0.);
                  let ticks = self.niri.horizontal_wheel_tracker.accumulate(horizontal);
                  if ticks != 0 {
@@ -1172,7 +1170,7 @@ index b24ff39..c9df794 100644
  
                      if let Some(right) = bind_right {
                          for _ in 0..ticks {
-@@ -3500,14 +3696,18 @@ impl State {
+@@ -3721,14 +3916,18 @@ impl State {
                  let vertical = vertical_amount_v120.unwrap_or(0.);
                  let ticks = self.niri.vertical_wheel_tracker.accumulate(vertical);
                  if ticks != 0 {
@@ -1193,7 +1191,7 @@ index b24ff39..c9df794 100644
                              repeat: true,
                              pass_through: None,
                              cooldown: Some(Duration::from_millis(50)),
-@@ -3520,35 +3720,12 @@ impl State {
+@@ -3741,35 +3940,12 @@ impl State {
                                  trigger: Trigger::WheelScrollDown,
                                  modifiers: Modifiers::empty(),
                              },
@@ -1235,7 +1233,7 @@ index b24ff39..c9df794 100644
                              repeat: true,
                              pass_through: None,
                              cooldown: Some(Duration::from_millis(50)),
-@@ -3596,10 +3773,18 @@ impl State {
+@@ -3817,10 +3993,18 @@ impl State {
              if should_handle_in_overview && modifiers.is_empty() {
                  let mut redraw = false;
  
@@ -1255,7 +1253,7 @@ index b24ff39..c9df794 100644
                  let is_vertical = self.niri.overview_scroll_swipe_gesture.is_vertical();
  
                  if action.end() {
-@@ -3628,10 +3813,11 @@ impl State {
+@@ -3849,10 +4033,11 @@ impl State {
                              }
                          }
  
@@ -1271,7 +1269,7 @@ index b24ff39..c9df794 100644
                          if let Some(Some(_)) = res {
                              redraw = true;
                          }
-@@ -3654,7 +3840,7 @@ impl State {
+@@ -3875,7 +4060,7 @@ impl State {
                          let res = self
                              .niri
                              .layout
@@ -1280,7 +1278,7 @@ index b24ff39..c9df794 100644
                          if let Some(Some(_)) = res {
                              redraw = true;
                          }
-@@ -4261,6 +4447,7 @@ impl State {
+@@ -4500,6 +4685,7 @@ impl State {
          }
  
          let is_overview_open = self.niri.layout.is_overview_open();
@@ -1288,7 +1286,7 @@ index b24ff39..c9df794 100644
  
          if let Some((cx, cy)) = &mut self.niri.gesture_swipe_3f_cumulative {
              *cx += delta_x;
-@@ -4272,7 +4459,9 @@ impl State {
+@@ -4511,7 +4697,9 @@ impl State {
                  self.niri.gesture_swipe_3f_cumulative = None;
  
                  if let Some(output) = self.niri.output_under_cursor() {
@@ -1299,7 +1297,7 @@ index b24ff39..c9df794 100644
                          let output_ws = if is_overview_open {
                              self.niri.workspace_under_cursor(true)
                          } else {
-@@ -4300,12 +4489,14 @@ impl State {
+@@ -4539,12 +4727,14 @@ impl State {
          }
  
          let timestamp = Duration::from_micros(event.time().micros());
@@ -1318,7 +1316,7 @@ index b24ff39..c9df794 100644
          if let Some(output) = res {
              if let Some(output) = output {
                  self.niri.queue_redraw(&output);
-@@ -4316,7 +4507,7 @@ impl State {
+@@ -4555,7 +4745,7 @@ impl State {
          let res = self
              .niri
              .layout
@@ -1757,10 +1755,10 @@ index 0000000..6c9843f
 +    }
 +}
 diff --git a/src/layout/closing_window.rs b/src/layout/closing_window.rs
-index ca28f59..407dfb0 100644
+index 368ae21..a15b6e6 100644
 --- a/src/layout/closing_window.rs
 +++ b/src/layout/closing_window.rs
-@@ -209,6 +209,7 @@ impl ClosingWindow {
+@@ -208,6 +208,7 @@ impl ClosingWindow {
  
                  let mut location = self.pos + offset;
                  location.x -= view_rect.loc.x;
@@ -1768,7 +1766,7 @@ index ca28f59..407dfb0 100644
                  let elem = RelocateRenderElement::from_element(
                      elem,
                      location.to_physical_precise_round(scale),
-@@ -291,6 +292,7 @@ impl ClosingWindow {
+@@ -290,6 +291,7 @@ impl ClosingWindow {
  
          let mut location = self.pos + offset;
          location.x -= view_rect.loc.x;
@@ -1777,7 +1775,7 @@ index ca28f59..407dfb0 100644
              elem,
              location.to_physical_precise_round(scale),
 diff --git a/src/layout/floating.rs b/src/layout/floating.rs
-index 5fe1d29..8e7d283 100644
+index db2193a..4d00dff 100644
 --- a/src/layout/floating.rs
 +++ b/src/layout/floating.rs
 @@ -8,6 +8,7 @@ use niri_ipc::{PositionChange, SizeChange, WindowLayout};
@@ -1889,7 +1887,7 @@ index 5fe1d29..8e7d283 100644
          &mut self,
          id: Option<&W::Id>,
 diff --git a/src/layout/mod.rs b/src/layout/mod.rs
-index fc3cbc2..84fe772 100644
+index 24679d2..872a74e 100644
 --- a/src/layout/mod.rs
 +++ b/src/layout/mod.rs
 @@ -52,6 +52,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size, Transform};
@@ -1908,7 +1906,7 @@ index fc3cbc2..84fe772 100644
  pub mod closing_window;
  pub mod floating;
  pub mod focus_ring;
-@@ -609,14 +611,21 @@ impl<W: LayoutElement> InteractiveMoveState<W> {
+@@ -608,14 +610,21 @@ impl<W: LayoutElement> InteractiveMoveState<W> {
  impl<W: LayoutElement> InteractiveMoveData<W> {
      fn tile_render_location(&self, zoom: f64) -> Point<f64, Logical> {
          let scale = Scale::from(self.output.current_scale().fractional_scale());
@@ -1933,8 +1931,8 @@ index fc3cbc2..84fe772 100644
          // Round to physical pixels.
          pos.to_physical_precise_round(scale).to_logical(scale)
      }
-@@ -1848,6 +1857,14 @@ impl<W: LayoutElement> Layout<W> {
-         workspace.move_left();
+@@ -1846,6 +1855,22 @@ impl<W: LayoutElement> Layout<W> {
+         workspace.move_left(focus);
      }
  
 +    pub fn move_physical_left(&mut self) {
@@ -1942,14 +1940,22 @@ index fc3cbc2..84fe772 100644
 +            return;
 +        };
 +        let axis = workspace.axis();
-+        axis.map_main(workspace, Workspace::move_left, Workspace::move_up);
++        axis.map_main(
++            workspace,
++            |w| {
++                w.move_left(true);
++            },
++            |w| {
++                w.move_up(true);
++            },
++        );
 +    }
 +
-     pub fn move_right(&mut self) {
+     pub fn move_right(&mut self, focus: bool) {
          let Some(workspace) = self.active_workspace_mut() else {
              return;
-@@ -1855,6 +1872,14 @@ impl<W: LayoutElement> Layout<W> {
-         workspace.move_right();
+@@ -1853,6 +1878,22 @@ impl<W: LayoutElement> Layout<W> {
+         workspace.move_right(focus);
      }
  
 +    pub fn move_physical_right(&mut self) {
@@ -1957,14 +1963,22 @@ index fc3cbc2..84fe772 100644
 +            return;
 +        };
 +        let axis = workspace.axis();
-+        axis.map_main(workspace, Workspace::move_right, Workspace::move_down);
++        axis.map_main(
++            workspace,
++            |w| {
++                w.move_right(true);
++            },
++            |w| {
++                w.move_down(true);
++            },
++        );
 +    }
 +
-     pub fn move_column_to_first(&mut self) {
+     pub fn move_column_to_first(&mut self, focus: bool) {
          let Some(workspace) = self.active_workspace_mut() else {
              return;
-@@ -1905,6 +1930,14 @@ impl<W: LayoutElement> Layout<W> {
-         workspace.move_down();
+@@ -1903,6 +1944,22 @@ impl<W: LayoutElement> Layout<W> {
+         workspace.move_down(focus);
      }
  
 +    pub fn move_physical_down(&mut self) {
@@ -1972,14 +1986,22 @@ index fc3cbc2..84fe772 100644
 +            return;
 +        };
 +        let axis = workspace.axis();
-+        axis.map_cross(workspace, Workspace::move_right, Workspace::move_down);
++        axis.map_cross(
++            workspace,
++            |w| {
++                w.move_right(true);
++            },
++            |w| {
++                w.move_down(true);
++            },
++        );
 +    }
 +
-     pub fn move_up(&mut self) {
+     pub fn move_up(&mut self, focus: bool) {
          let Some(workspace) = self.active_workspace_mut() else {
              return;
-@@ -1912,6 +1945,14 @@ impl<W: LayoutElement> Layout<W> {
-         workspace.move_up();
+@@ -1910,6 +1967,22 @@ impl<W: LayoutElement> Layout<W> {
+         workspace.move_up(focus);
      }
  
 +    pub fn move_physical_up(&mut self) {
@@ -1987,13 +2009,21 @@ index fc3cbc2..84fe772 100644
 +            return;
 +        };
 +        let axis = workspace.axis();
-+        axis.map_cross(workspace, Workspace::move_left, Workspace::move_up);
++        axis.map_cross(
++            workspace,
++            |w| {
++                w.move_left(true);
++            },
++            |w| {
++                w.move_up(true);
++            },
++        );
 +    }
 +
      pub fn move_down_or_to_workspace_down(&mut self) {
          let Some(monitor) = self.active_monitor() else {
              return;
-@@ -1979,6 +2020,14 @@ impl<W: LayoutElement> Layout<W> {
+@@ -1977,6 +2050,14 @@ impl<W: LayoutElement> Layout<W> {
          workspace.focus_left();
      }
  
@@ -2008,7 +2038,7 @@ index fc3cbc2..84fe772 100644
      pub fn focus_right(&mut self) {
          let Some(workspace) = self.active_workspace_mut() else {
              return;
-@@ -1986,6 +2035,14 @@ impl<W: LayoutElement> Layout<W> {
+@@ -1984,6 +2065,14 @@ impl<W: LayoutElement> Layout<W> {
          workspace.focus_right();
      }
  
@@ -2023,7 +2053,7 @@ index fc3cbc2..84fe772 100644
      pub fn focus_column_first(&mut self) {
          let Some(workspace) = self.active_workspace_mut() else {
              return;
-@@ -2079,6 +2136,14 @@ impl<W: LayoutElement> Layout<W> {
+@@ -2077,6 +2166,14 @@ impl<W: LayoutElement> Layout<W> {
          workspace.focus_down();
      }
  
@@ -2038,7 +2068,7 @@ index fc3cbc2..84fe772 100644
      pub fn focus_up(&mut self) {
          let Some(workspace) = self.active_workspace_mut() else {
              return;
-@@ -2086,6 +2151,14 @@ impl<W: LayoutElement> Layout<W> {
+@@ -2084,6 +2181,14 @@ impl<W: LayoutElement> Layout<W> {
          workspace.focus_up();
      }
  
@@ -2053,7 +2083,7 @@ index fc3cbc2..84fe772 100644
      pub fn focus_down_or_left(&mut self) {
          let Some(workspace) = self.active_workspace_mut() else {
              return;
-@@ -3860,17 +3933,25 @@ impl<W: LayoutElement> Layout<W> {
+@@ -3987,17 +4092,25 @@ impl<W: LayoutElement> Layout<W> {
          let zoom = mon.overview_zoom();
  
          let is_floating = ws.is_floating(&window_id);
@@ -2081,7 +2111,7 @@ index fc3cbc2..84fe772 100644
          let pointer_ratio_within_window = (
              f64::clamp(pointer_offset_within_window.x / window_size.w, 0., 1.),
              f64::clamp(pointer_offset_within_window.y / window_size.h, 0., 1.),
-@@ -3936,13 +4017,14 @@ impl<W: LayoutElement> Layout<W> {
+@@ -4063,13 +4176,14 @@ impl<W: LayoutElement> Layout<W> {
                  }
                  .band(sq_dist / INTERACTIVE_MOVE_START_THRESHOLD);
  
@@ -2097,7 +2127,7 @@ index fc3cbc2..84fe772 100644
                              ws.tiles_mut()
                                  .find(|tile| *tile.window().id() == window_id)
                                  .unwrap(),
-@@ -3950,7 +4032,12 @@ impl<W: LayoutElement> Layout<W> {
+@@ -4077,7 +4191,12 @@ impl<W: LayoutElement> Layout<W> {
                          )
                      })
                      .unwrap();
@@ -2112,7 +2142,7 @@ index fc3cbc2..84fe772 100644
                  // Put it back to be able to easily return.
                  self.interactive_move = Some(InteractiveMoveState::Starting {
 diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
-index 3befce1..2ce1f23 100644
+index 10ae8a3..de9063a 100644
 --- a/src/layout/monitor.rs
 +++ b/src/layout/monitor.rs
 @@ -10,6 +10,7 @@ use smithay::backend::renderer::element::utils::{
@@ -2168,7 +2198,7 @@ index 3befce1..2ce1f23 100644
      pub fn find_named_workspace(&self, workspace_name: &str) -> Option<&Workspace<W>> {
          self.workspaces.iter().find(|ws| {
              ws.name
-@@ -889,22 +910,30 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -903,22 +924,30 @@ impl<W: LayoutElement> Monitor<W> {
  
          let new_idx = self.idx_of_ws(new_id).unwrap();
  
@@ -2203,7 +2233,7 @@ index 3befce1..2ce1f23 100644
      }
  
      pub fn move_column_to_workspace_up(&mut self, activate: bool) {
-@@ -947,9 +976,9 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -961,9 +990,9 @@ impl<W: LayoutElement> Monitor<W> {
  
          let column = workspace.remove_active_column().unwrap();
  
@@ -2216,7 +2246,7 @@ index 3befce1..2ce1f23 100644
  
          // If the view is following the column, match the animation.
          let config = if activate {
-@@ -1153,6 +1182,7 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1167,6 +1196,7 @@ impl<W: LayoutElement> Monitor<W> {
                      let hint_height = gap - hint_gap * 2.;
  
                      let next_ws_geo = self.workspaces_render_geo().nth(ws_idx).unwrap();
@@ -2224,7 +2254,7 @@ index 3befce1..2ce1f23 100644
                      let hint_width = round_logical_in_physical(scale, next_ws_geo.size.w * 0.75);
                      let hint_x =
                          round_logical_in_physical(scale, (next_ws_geo.size.w - hint_width) / 2.);
-@@ -1170,14 +1200,14 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1184,14 +1214,14 @@ impl<W: LayoutElement> Monitor<W> {
                      let view_rect = Rectangle::new(hint_loc_diff, next_ws_geo.size);
  
                      self.insert_hint_element.update_render_elements(
@@ -2242,7 +2272,7 @@ index 3befce1..2ce1f23 100644
                      });
                  }
              }
-@@ -1355,20 +1385,25 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1369,20 +1399,25 @@ impl<W: LayoutElement> Monitor<W> {
      }
  
      fn workspace_size(&self, zoom: f64) -> Size<f64, Logical> {
@@ -2274,7 +2304,7 @@ index 3befce1..2ce1f23 100644
      }
  
      pub fn overview_zoom(&self) -> f64 {
-@@ -1417,51 +1452,51 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1431,51 +1466,51 @@ impl<W: LayoutElement> Monitor<W> {
                  //   These are render_idx values, so first workspace to second would have switch
                  //   from = 0. and to = 1. regardless of the zoom level.
                  //
@@ -2351,7 +2381,7 @@ index 3befce1..2ce1f23 100644
              }
          };
  
-@@ -1476,27 +1511,28 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1490,27 +1525,28 @@ impl<W: LayoutElement> Monitor<W> {
          let scale = self.scale.fractional_scale();
          let zoom = self.overview_zoom();
  
@@ -2391,7 +2421,7 @@ index 3befce1..2ce1f23 100644
              let loc = loc.to_physical_precise_round(scale).to_logical(scale);
  
              Rectangle::new(loc, ws_size)
-@@ -1548,15 +1584,23 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1562,15 +1598,23 @@ impl<W: LayoutElement> Monitor<W> {
          &self,
          pos_within_output: Point<f64, Logical>,
      ) -> Option<(&Workspace<W>, Rectangle<f64, Logical>)> {
@@ -2422,7 +2452,7 @@ index 3befce1..2ce1f23 100644
      }
  
      pub fn workspace_under_narrow(
-@@ -1596,48 +1640,51 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1610,48 +1654,51 @@ impl<W: LayoutElement> Monitor<W> {
          &self,
          pos_within_output: Point<f64, Logical>,
      ) -> (InsertWorkspace, Rectangle<f64, Logical>) {
@@ -2489,7 +2519,7 @@ index 3befce1..2ce1f23 100644
          (InsertWorkspace::NewAt(last_idx + 1), dummy)
      }
  
-@@ -1689,7 +1736,8 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1703,7 +1750,8 @@ impl<W: LayoutElement> Monitor<W> {
          let _span = tracy_client::span!("Monitor::render_workspaces");
  
          let scale = self.scale.fractional_scale();
@@ -2499,7 +2529,7 @@ index 3befce1..2ce1f23 100644
          let height = (self.view_size.h * scale).ceil() as i32;
  
          let zoom = self.overview_zoom();
-@@ -1723,7 +1771,7 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1737,7 +1785,7 @@ impl<W: LayoutElement> Monitor<W> {
              // Crop the elements to prevent them overflowing, currently visible during a workspace
              // switch.
              //
@@ -2508,7 +2538,7 @@ index 3befce1..2ce1f23 100644
              // know there's no workspace joining or monitor bounds, otherwise
              // it will cut pixel shaders and mess up the coordinate space.
              // There's also a damage tracking bug which causes glitched
-@@ -1738,10 +1786,17 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1752,10 +1800,17 @@ impl<W: LayoutElement> Monitor<W> {
              // windows from appearing and disappearing.
              let crop_bounds =
                  if cull && (self.workspace_switch.is_some() || self.overview_progress.is_some()) {
@@ -2530,7 +2560,7 @@ index 3befce1..2ce1f23 100644
                  } else {
                      Rectangle::new(
                          Point::from((-i32::MAX / 2, -i32::MAX / 2)),
-@@ -1912,10 +1967,10 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1926,10 +1981,10 @@ impl<W: LayoutElement> Monitor<W> {
          }
  
          let zoom = self.overview_zoom();
@@ -2543,7 +2573,7 @@ index 3befce1..2ce1f23 100644
          };
  
          let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {
-@@ -1929,13 +1984,13 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1943,13 +1998,13 @@ impl<W: LayoutElement> Monitor<W> {
              zoom
          };
  
@@ -2560,7 +2590,7 @@ index 3befce1..2ce1f23 100644
  
          let (min, max) = gesture.min_max(self.workspaces.len());
          let new_idx = gesture.start_idx + pos;
-@@ -1951,6 +2006,7 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1965,6 +2020,7 @@ impl<W: LayoutElement> Monitor<W> {
  
      pub fn dnd_scroll_gesture_scroll(&mut self, pos: Point<f64, Logical>, speed: f64) -> bool {
          let zoom = self.overview_zoom();
@@ -2568,7 +2598,7 @@ index 3befce1..2ce1f23 100644
  
          let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {
              return false;
-@@ -1962,37 +2018,37 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -1976,37 +2032,37 @@ impl<W: LayoutElement> Monitor<W> {
          };
  
          let config = &self.options.gestures.dnd_edge_workspace_switch;
@@ -2623,7 +2653,7 @@ index 3befce1..2ce1f23 100644
          };
          let delta = delta * speed;
  
-@@ -2020,8 +2076,8 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -2034,8 +2090,8 @@ impl<W: LayoutElement> Monitor<W> {
  
          gesture.tracker.push(delta, now);
  
@@ -2634,7 +2664,7 @@ index 3befce1..2ce1f23 100644
          let unclamped = gesture.start_idx + pos;
  
          let (min, max) = gesture.min_max(self.workspaces.len());
-@@ -2044,12 +2100,12 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -2058,12 +2114,12 @@ impl<W: LayoutElement> Monitor<W> {
          }
  
          let zoom = self.overview_zoom();
@@ -2649,7 +2679,7 @@ index 3befce1..2ce1f23 100644
          };
  
          let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {
-@@ -2063,9 +2119,9 @@ impl<W: LayoutElement> Monitor<W> {
+@@ -2077,9 +2133,9 @@ impl<W: LayoutElement> Monitor<W> {
          let mut rubber_band = WORKSPACE_GESTURE_RUBBER_BAND;
          rubber_band.limit /= zoom;
  
@@ -2663,7 +2693,7 @@ index 3befce1..2ce1f23 100644
          let (min, max) = gesture.min_max(self.workspaces.len());
          let new_idx = gesture.start_idx + pos;
 diff --git a/src/layout/scrolling.rs b/src/layout/scrolling.rs
-index 4f462c6..86d3fd7 100644
+index 090149c..b71f23b 100644
 --- a/src/layout/scrolling.rs
 +++ b/src/layout/scrolling.rs
 @@ -10,6 +10,7 @@ use ordered_float::NotNan;
@@ -3012,7 +3042,7 @@ index 4f462c6..86d3fd7 100644
                  }
  
                  // Always take the left or right neighbor of the target as the source.
-@@ -683,35 +753,310 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -683,35 +753,288 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                      idx.saturating_sub(1)
                  };
  
@@ -3058,90 +3088,6 @@ index 4f462c6..86d3fd7 100644
          }
      }
  
-+    fn push_snap_if_between_bounds(
-+        snaps: &mut Vec<ViewSnap>,
-+        view_main_pos: f64,
-+        col_idx: usize,
-+        startmost_snap: f64,
-+        endmost_snap: f64,
-+    ) {
-+        if startmost_snap < view_main_pos && view_main_pos < endmost_snap {
-+            snaps.push(ViewSnap {
-+                view_main_pos,
-+                col_idx,
-+            });
-+        }
-+    }
-+
-+    fn aligned_column_snap_range(
-+        &self,
-+        column_main: f64,
-+        col: &Column<W>,
-+        prev_column_span: Option<f64>,
-+        next_column_span: Option<f64>,
-+    ) -> (f64, f64) {
-+        let center_on_overflow = matches!(
-+            self.options.layout.center_focused_column,
-+            CenterFocusedColumn::OnOverflow
-+        );
-+
-+        let view_main_span = self.view_size.w;
-+        let gaps = self.options.layout.gaps;
-+        let column_span = col.width();
-+        let mode = col.sizing_mode();
-+
-+        let work_area = if mode.is_maximized() {
-+            self.parent_area
-+        } else {
-+            self.working_area
-+        };
-+
-+        let start_strut = work_area.loc.x;
-+        let end_strut = self.view_size.w - work_area.size.w - work_area.loc.x;
-+
-+        // Normal columns align with the working area, but fullscreen columns align with the whole
-+        // view.
-+        if mode.is_fullscreen() {
-+            let start = column_main;
-+            let end = start + column_span;
-+            return (start, end);
-+        }
-+
-+        let padding = if mode.is_maximized() {
-+            0.
-+        } else {
-+            ((work_area.size.w - column_span) / 2.).clamp(0., gaps)
-+        };
-+
-+        let centered_view_main = if work_area.size.w <= column_span {
-+            column_main - start_strut
-+        } else {
-+            column_main - (work_area.size.w - column_span) / 2. - start_strut
-+        };
-+        let is_overflowing = |adjacent_column_span: Option<f64>| {
-+            center_on_overflow
-+                && adjacent_column_span
-+                    .filter(|adjacent_column_span| {
-+                        // NOTE: This logic won't work entirely correctly with small fixed-size
-+                        // maximized windows (they have a different area and padding).
-+                        adjacent_column_span + 3.0 * gaps + column_span > work_area.size.w
-+                    })
-+                    .is_some()
-+        };
-+
-+        let start = if is_overflowing(next_column_span) {
-+            centered_view_main
-+        } else {
-+            column_main - padding - start_strut
-+        };
-+        let end = if is_overflowing(prev_column_span) {
-+            centered_view_main + view_main_span
-+        } else {
-+            column_main + column_span + padding + end_strut
-+        };
-+        (start, end)
-+    }
-+
 +    fn collect_centered_view_snaps(&self) -> Vec<ViewSnap> {
 +        let mut snaps = Vec::with_capacity(self.columns.len());
 +        let mut column_main = 0.;
@@ -3174,82 +3120,144 @@ index 4f462c6..86d3fd7 100644
 +        snaps
 +    }
 +
-+    fn collect_aligned_view_snaps(&self) -> Vec<ViewSnap> {
++    fn collect_aligned_view_snaps(&self, current_view_main: f64) -> Vec<ViewSnap> {
++        let center_on_overflow = matches!(
++            self.options.layout.center_focused_column,
++            CenterFocusedColumn::OnOverflow
++        );
++
 +        let view_main_span = self.view_size.w;
 +        let gaps = self.options.layout.gaps;
 +        let last_col_idx = self.columns.len() - 1;
 +
-+        let startmost_snap = self
-+            .aligned_column_snap_range(
-+                0.,
-+                &self.columns[0],
-+                None,
-+                self.columns.get(1).map(|c| c.width()),
-+            )
-+            .0;
-+        let last_column_main = self
-+            .columns
-+            .iter()
-+            .take(last_col_idx)
-+            .fold(0., |column_main, col| column_main + col.width() + gaps);
-+        let endmost_snap =
-+            self.aligned_column_snap_range(
-+                last_column_main,
-+                &self.columns[last_col_idx],
-+                last_col_idx
-+                    .checked_sub(1)
-+                    .and_then(|idx| self.columns.get(idx).map(|c| c.width())),
-+                None,
-+            )
-+            .1 - view_main_span;
-+
-+        let mut snaps = vec![
-+            ViewSnap {
-+                view_main_pos: startmost_snap,
-+                col_idx: 0,
-+            },
-+            ViewSnap {
-+                view_main_pos: endmost_snap,
-+                col_idx: last_col_idx,
-+            },
-+        ];
++        let mut snaps = Vec::new();
++        let mut startmost_snap = None;
++        let mut endmost_snap = None;
 +
 +        let mut column_main = 0.;
 +        for (col_idx, col) in self.columns.iter().enumerate() {
-+            let (start, end) = self.aligned_column_snap_range(
-+                column_main,
-+                col,
-+                col_idx
-+                    .checked_sub(1)
-+                    .and_then(|idx| self.columns.get(idx).map(|c| c.width())),
-+                self.columns.get(col_idx + 1).map(|c| c.width()),
-+            );
-+            Self::push_snap_if_between_bounds(
-+                &mut snaps,
-+                start,
-+                col_idx,
-+                startmost_snap,
-+                endmost_snap,
-+            );
-+            Self::push_snap_if_between_bounds(
-+                &mut snaps,
-+                end - view_main_span,
-+                col_idx,
-+                startmost_snap,
-+                endmost_snap,
-+            );
++            let column_span = col.width();
++            let mode = col.sizing_mode();
 +
-+            column_main += col.width() + gaps;
++            let work_area = if mode.is_maximized() {
++                self.parent_area
++            } else {
++                self.working_area
++            };
++
++            let start_strut = work_area.loc.x;
++            let end_strut = self.view_size.w - work_area.size.w - work_area.loc.x;
++
++            // Normal columns align with the working area, but fullscreen columns align with the
++            // whole view.
++            if mode.is_fullscreen() {
++                let view_main_pos = column_main;
++                snaps.push(ViewSnap {
++                    view_main_pos,
++                    col_idx,
++                });
++
++                if col_idx == 0 {
++                    startmost_snap = Some(view_main_pos);
++                } else if col_idx == last_col_idx {
++                    endmost_snap = Some(view_main_pos);
++                }
++            } else {
++                // Logic from compute_new_view_offset.
++                let padding = if mode.is_maximized() {
++                    0.
++                } else {
++                    ((work_area.size.w - column_span) / 2.).clamp(0., gaps)
++                };
++
++                // Always add the center snap for convenience, especially on ultrawides.
++                let center = if work_area.size.w <= column_span {
++                    column_main - start_strut
++                } else {
++                    column_main - (work_area.size.w - column_span) / 2. - start_strut
++                };
++                snaps.push(ViewSnap {
++                    view_main_pos: center,
++                    col_idx,
++                });
++
++                // Initialize our boundary snaps in case the overflowing check is true.
++                if col_idx == 0 {
++                    startmost_snap = Some(center);
++                } else if col_idx == last_col_idx {
++                    endmost_snap = Some(center);
++                }
++
++                let is_overflowing = |adjacent_column_span: Option<f64>| {
++                    center_on_overflow
++                        && adjacent_column_span
++                            .filter(|adjacent_column_span| {
++                                // NOTE: This logic won't work entirely correctly with small
++                                // fixed-size maximized windows (they have a different area and
++                                // padding).
++                                adjacent_column_span + 3.0 * gaps + column_span > work_area.size.w
++                            })
++                            .is_some()
++                };
++
++                let next_column_span = self.columns.get(col_idx + 1).map(|c| c.width());
++                if !is_overflowing(next_column_span) {
++                    let view_main_pos = column_main - padding - start_strut;
++                    snaps.push(ViewSnap {
++                        view_main_pos,
++                        col_idx,
++                    });
++
++                    if col_idx == 0 {
++                        startmost_snap = Some(view_main_pos);
++                    }
++                }
++
++                let prev_column_span = col_idx
++                    .checked_sub(1)
++                    .and_then(|idx| self.columns.get(idx).map(|c| c.width()));
++                if !is_overflowing(prev_column_span) {
++                    let view_main_pos =
++                        column_main + column_span + padding + end_strut - view_main_span;
++                    snaps.push(ViewSnap {
++                        view_main_pos,
++                        col_idx,
++                    });
++
++                    if col_idx == last_col_idx {
++                        endmost_snap = Some(view_main_pos);
++                    }
++                }
++            }
++
++            column_main += column_span + gaps;
++        }
++
++        // Prevent the gesture from easily snapping further than the first/last column,
++        // as this is generally undesired.
++        if let Some((mut start, mut end)) = Option::zip(startmost_snap, endmost_snap) {
++            // If the columns on a workspace total up to less than the workspace main span,
++            // start will be > end. In this case, we still want to allow intermediate snaps.
++            if start > end {
++                std::mem::swap(&mut start, &mut end);
++            }
++
++            // If the user intentionally released the gesture far enough, then allow snapping
++            // past the edge. That is convenient on ultrawides.
++            snaps.retain(|snap| {
++                (current_view_main < start || start <= snap.view_main_pos)
++                    && (end < current_view_main || snap.view_main_pos <= end)
++            });
 +        }
 +
 +        snaps
 +    }
 +
-+    fn collect_view_snaps(&self) -> Vec<ViewSnap> {
++    fn collect_view_snaps(&self, current_view_main: f64) -> Vec<ViewSnap> {
 +        let mut snaps = if self.is_centering_focused_column() {
 +            self.collect_centered_view_snaps()
 +        } else {
-+            self.collect_aligned_view_snaps()
++            self.collect_aligned_view_snaps(current_view_main)
 +        };
 +        snaps.sort_by_key(|snap| NotNan::new(snap.view_main_pos).unwrap());
 +        snaps
@@ -3336,7 +3344,7 @@ index 4f462c6..86d3fd7 100644
      fn animate_view_offset(&mut self, idx: usize, new_view_offset: f64) {
          self.animate_view_offset_with_config(
              idx,
-@@ -726,9 +1071,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -726,9 +1049,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          new_view_offset: f64,
          config: niri_config::Animation,
      ) {
@@ -3349,7 +3357,7 @@ index 4f462c6..86d3fd7 100644
          self.view_offset.offset(offset_delta);
  
          let pixel = 1. / self.scale;
-@@ -768,33 +1113,35 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -768,33 +1091,35 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
      fn animate_view_offset_to_column_centered(
          &mut self,
@@ -3391,7 +3399,7 @@ index 4f462c6..86d3fd7 100644
              idx,
              prev_idx,
              self.options.animations.horizontal_view_movement.0,
-@@ -838,29 +1185,30 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -838,29 +1163,30 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              return InsertPosition::NewColumn(0);
          }
  
@@ -3431,7 +3439,7 @@ index 4f462c6..86d3fd7 100644
              .last()
              .unwrap_or((0, 0.));
  
-@@ -872,12 +1220,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -872,12 +1198,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          // Find the closest gap between tiles.
          let col = &self.columns[col_idx];
  
@@ -3446,7 +3454,7 @@ index 4f462c6..86d3fd7 100644
                  (col.active_tile_idx, top)
              } else {
                  (col.active_tile_idx + 1, bottom)
-@@ -886,14 +1234,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -886,14 +1212,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              col.tile_offsets()
                  .map(|tile_off| tile_off.y)
                  .enumerate()
@@ -3466,7 +3474,7 @@ index 4f462c6..86d3fd7 100644
              InsertPosition::NewColumn(closest_col_idx)
          } else {
              InsertPosition::InColumn(col_idx, closest_tile_idx)
-@@ -929,7 +1277,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -929,7 +1255,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          tile: Tile<W>,
          activate: bool,
      ) {
@@ -3475,7 +3483,7 @@ index 4f462c6..86d3fd7 100644
  
          let target_column = &mut self.columns[col_idx];
          let tile_idx = tile_idx.unwrap_or(target_column.tiles.len());
-@@ -965,7 +1313,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -965,7 +1291,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
          // Adding a wider window into a column increases its width now (even if the window will
          // shrink later). Move the columns to account for this.
@@ -3484,7 +3492,7 @@ index 4f462c6..86d3fd7 100644
          if self.active_column_idx <= col_idx {
              for col in &mut self.columns[col_idx + 1..] {
                  col.animate_move_x_from(-offset);
-@@ -1028,7 +1376,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1028,7 +1354,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          }
  
          // Animate movement of other columns.
@@ -3493,7 +3501,7 @@ index 4f462c6..86d3fd7 100644
          let config = anim_config.unwrap_or(self.options.animations.window_movement.0);
          if self.active_column_idx <= idx {
              for col in &mut self.columns[idx + 1..] {
-@@ -1095,7 +1443,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1095,7 +1421,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          let movement_config = anim_config.unwrap_or(self.options.animations.window_movement.0);
  
          // Animate movement of other tiles.
@@ -3503,7 +3511,7 @@ index 4f462c6..86d3fd7 100644
          // than the others.
          let offset_y = column.tile_offset(tile_idx + 1).y - column.tile_offset(tile_idx).y;
          for tile in &mut column.tiles[tile_idx + 1..] {
-@@ -1196,7 +1545,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1196,7 +1523,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
      ) -> Column<W> {
          // Animate movement of the other columns.
          let movement_config = anim_config.unwrap_or(self.options.animations.window_movement.0);
@@ -3512,7 +3520,7 @@ index 4f462c6..86d3fd7 100644
          if self.active_column_idx <= column_idx {
              for col in &mut self.columns[column_idx + 1..] {
                  col.animate_move_x_from_with_config(offset, movement_config);
-@@ -1355,7 +1704,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1355,7 +1682,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
          // When a column goes between fullscreen and non-fullscreen, the tiles origin can change.
          // The change comes from things like ignoring struts and hiding the tab indicator in
@@ -3521,7 +3529,7 @@ index 4f462c6..86d3fd7 100644
          let column = &mut self.columns[col_idx];
          let new_origin = column.tiles_origin();
          let origin_delta = prev_origin - new_origin;
-@@ -1417,8 +1766,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1417,8 +1744,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              // We might need to move the view to ensure the resized window is still visible. But
              // only do it when the view isn't frozen by an interactive resize or a view gesture.
              if self.interactive_resize.is_none() && !self.view_offset.is_gesture() {
@@ -3532,7 +3540,7 @@ index 4f462c6..86d3fd7 100644
                  let config = if ongoing_resize_anim {
                      self.options.animations.window_resize.anim
                  } else {
-@@ -1448,18 +1797,18 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1448,18 +1775,18 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              return 0.;
          }
  
@@ -3557,7 +3565,7 @@ index 4f462c6..86d3fd7 100644
      }
  
      pub fn activate_window(&mut self, window: &W::Id) -> bool {
-@@ -1481,6 +1830,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1481,6 +1808,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          window: &W::Id,
          blocker: TransactionBlocker,
      ) {
@@ -3565,7 +3573,7 @@ index 4f462c6..86d3fd7 100644
          let (tile, mut tile_pos) = self
              .tiles_with_render_positions_mut(false)
              .find(|(tile, _)| tile.window().id() == window)
-@@ -1490,7 +1840,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1490,7 +1818,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              return;
          };
  
@@ -3574,7 +3582,7 @@ index 4f462c6..86d3fd7 100644
  
          let (col_idx, tile_idx) = self
              .columns
-@@ -1512,11 +1862,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1512,11 +1840,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              return;
          }
  
@@ -3588,7 +3596,7 @@ index 4f462c6..86d3fd7 100644
              } else {
                  self.data[col_idx].width
                      - col
-@@ -1530,7 +1880,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1530,7 +1858,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                          .map(NotNan::into_inner)
                          .unwrap()
              };
@@ -3597,7 +3605,7 @@ index 4f462c6..86d3fd7 100644
          }
  
          self.start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker);
-@@ -1712,8 +2062,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1712,8 +2040,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              return;
          }
  
@@ -3608,7 +3616,7 @@ index 4f462c6..86d3fd7 100644
  
          let mut column = self.columns.remove(self.active_column_idx);
          let data = self.data.remove(self.active_column_idx);
-@@ -1721,16 +2071,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1721,16 +2049,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          self.columns.insert(new_idx, column);
          self.data.insert(new_idx, data);
  
@@ -3631,7 +3639,7 @@ index 4f462c6..86d3fd7 100644
          if self.active_column_idx < new_idx {
              for col in &mut self.columns[self.active_column_idx..new_idx] {
                  col.animate_move_x_from(others_x_offset);
-@@ -1828,17 +2178,17 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1842,17 +2170,17 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              // Move into adjacent column.
              let target_column_idx = source_col_idx - 1;
  
@@ -3654,7 +3662,7 @@ index 4f462c6..86d3fd7 100644
  
              if source_tile_was_active {
                  // Make sure the previous (target) column is activated so the animation looks right.
-@@ -1847,10 +2197,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1861,10 +2189,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                  // improves the workflow that has become common with tabbed columns: open a new
                  // window, then immediately consume it left as a new tab.
                  self.activate_prev_column_on_removal
@@ -3667,7 +3675,7 @@ index 4f462c6..86d3fd7 100644
              let RemovedTile { tile, .. } = self.remove_tile_by_idx(
                  source_col_idx,
                  0,
-@@ -1860,14 +2210,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1874,14 +2202,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              self.add_tile_to_column(target_column_idx, None, tile, source_tile_was_active);
  
              let target_column = &mut self.columns[target_column_idx];
@@ -3686,7 +3694,7 @@ index 4f462c6..86d3fd7 100644
  
              let removed =
                  self.remove_tile_by_idx(source_col_idx, source_tile_idx, Transaction::new(), None);
-@@ -1890,13 +2240,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1904,13 +2232,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              }
  
              if target_column_idx <= self.active_column_idx {
@@ -3707,7 +3715,7 @@ index 4f462c6..86d3fd7 100644
          }
      }
  
-@@ -1922,10 +2275,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1936,10 +2267,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              (source_col_idx, source_tile_idx)
          };
  
@@ -3720,7 +3728,7 @@ index 4f462c6..86d3fd7 100644
          let prev_off = source_column.tile_offset(source_tile_idx);
  
          let source_tile_was_active = self.active_column_idx == source_col_idx
-@@ -1939,8 +2292,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1953,8 +2284,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              // Move into adjacent column.
              let target_column_idx = source_col_idx;
  
@@ -3732,7 +3740,7 @@ index 4f462c6..86d3fd7 100644
  
              if source_tile_was_active {
                  // Make sure the target column gets activated.
-@@ -1956,10 +2310,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1970,10 +2302,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              self.add_tile_to_column(target_column_idx, None, tile, source_tile_was_active);
  
              let target_column = &mut self.columns[target_column_idx];
@@ -3745,7 +3753,7 @@ index 4f462c6..86d3fd7 100644
          } else {
              // Move out of column.
              let prev_width = self.data[source_col_idx].width;
-@@ -1978,17 +2332,17 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -1992,17 +2324,17 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                  Some(self.options.animations.window_movement.0),
              );
  
@@ -3770,7 +3778,7 @@ index 4f462c6..86d3fd7 100644
          }
      }
  
-@@ -2005,8 +2359,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2019,8 +2351,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          let source_column_idx = self.active_column_idx + 1;
  
          let mut offset = self.columns[source_column_idx].render_offset();
@@ -3782,7 +3790,7 @@ index 4f462c6..86d3fd7 100644
          let prev_off = self.columns[source_column_idx].tile_offset(0);
  
          let removed = self.remove_tile_by_idx(source_column_idx, 0, Transaction::new(), None);
-@@ -2027,7 +2382,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2041,7 +2374,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
          let source_col_idx = self.active_column_idx;
          let target_col_idx = self.active_column_idx + 1;
@@ -3791,7 +3799,7 @@ index 4f462c6..86d3fd7 100644
  
          let source_column = &self.columns[self.active_column_idx];
          if source_column.tiles.len() == 1 {
-@@ -2036,7 +2391,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2050,7 +2383,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
          let source_tile_idx = source_column.tiles.len() - 1;
  
@@ -3800,7 +3808,7 @@ index 4f462c6..86d3fd7 100644
          let prev_off = source_column.tile_offset(source_tile_idx);
  
          let removed =
-@@ -2051,11 +2406,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2065,11 +2398,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              Some(self.options.animations.window_movement.0),
          );
  
@@ -3814,8 +3822,8 @@ index 4f462c6..86d3fd7 100644
 +        new_col.tiles[0].animate_move_from(move_offset);
      }
  
-     pub fn swap_window_in_direction(&mut self, direction: ScrollDirection) {
-@@ -2103,8 +2458,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+     pub fn swap_window_in_direction(&mut self, direction: ScrollDirection, focus: bool) {
+@@ -2117,8 +2450,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              self.columns[target_column_idx].render_offset()
                  + self.columns[target_column_idx].tile_offset(target_tile_idx),
          );
@@ -3826,7 +3834,7 @@ index 4f462c6..86d3fd7 100644
  
          let transaction = Transaction::new();
  
-@@ -2271,40 +2626,41 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2290,40 +2623,41 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              return;
          }
  
@@ -3886,7 +3894,7 @@ index 4f462c6..86d3fd7 100644
              // The active column wasn't fully on screen, so we can't meaningfully do anything.
              return;
          }
-@@ -2312,53 +2668,67 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2331,53 +2665,67 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          let col = &mut self.columns[self.active_column_idx];
          cancel_resize_for_column(&mut self.interactive_resize, col);
  
@@ -3969,7 +3977,7 @@ index 4f462c6..86d3fd7 100644
              .enumerate()
              .filter_map(move |(idx, pos)| (idx != active_idx).then_some(pos));
          iter::once(active_pos).chain(offsets)
-@@ -2369,12 +2739,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2388,12 +2736,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
      }
  
      fn columns_mut(&mut self) -> impl Iterator<Item = (&mut Column<W>, f64)> + '_ {
@@ -3984,7 +3992,7 @@ index 4f462c6..86d3fd7 100644
  
          let (first, active, rest) = if self.columns.is_empty() {
              (&[][..], &[][..], &[][..])
-@@ -2389,7 +2759,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2408,7 +2756,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
      }
  
      fn columns_in_render_order_mut(&mut self) -> impl Iterator<Item = (&mut Column<W>, f64)> + '_ {
@@ -3993,7 +4001,7 @@ index 4f462c6..86d3fd7 100644
  
          let (first, active, rest) = if self.columns.is_empty() {
              (&mut [][..], &mut [][..], &mut [][..])
-@@ -2431,11 +2801,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2450,11 +2798,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          &self,
      ) -> impl Iterator<Item = (&Tile<W>, Point<f64, Logical>, bool)> {
          let scale = self.scale;
@@ -4007,7 +4015,7 @@ index 4f462c6..86d3fd7 100644
                          // Round to physical pixels.
                          let pos = pos.to_physical_precise_round(scale).to_logical(scale);
                          (tile, pos, visible)
-@@ -2448,11 +2819,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2467,11 +2816,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          round: bool,
      ) -> impl Iterator<Item = (&mut Tile<W>, Point<f64, Logical>)> {
          let scale = self.scale;
@@ -4021,8 +4029,7 @@ index 4f462c6..86d3fd7 100644
                          // Round to physical pixels.
                          if round {
                              pos = pos.to_physical_precise_round(scale).to_logical(scale);
-@@ -2463,25 +2835,26 @@ impl<W: LayoutElement> ScrollingSpace<W> {
-     }
+@@ -2483,24 +2833,25 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
      pub fn tiles_with_ipc_layouts(&self) -> impl Iterator<Item = (&Tile<W>, WindowLayout)> {
          let scale = self.scale;
@@ -4053,7 +4060,7 @@ index 4f462c6..86d3fd7 100644
                          // Round to physical pixels.
                          let pos = pos.to_physical_precise_round(scale).to_logical(scale);
  
-@@ -2490,7 +2875,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2536,7 +2887,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                          self.working_area.size.h - self.options.layout.gaps * 2.,
                      ));
                      let mut loc = Point::from((
@@ -4062,7 +4069,7 @@ index 4f462c6..86d3fd7 100644
                          self.working_area.loc.y + self.options.layout.gaps,
                      ));
                      if column_index == 0 && !self.columns.is_empty() {
-@@ -2506,7 +2891,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2552,7 +2903,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                          self.working_area.size.h - self.options.layout.gaps * 2.,
                      ));
                      let loc = Point::from((
@@ -4073,7 +4080,7 @@ index 4f462c6..86d3fd7 100644
                          self.working_area.loc.y + self.options.layout.gaps,
                      ));
                      Rectangle::new(loc, size)
-@@ -2558,7 +2945,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2604,7 +2957,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                  };
  
                  let size = Size::from((self.data[column_index].width - extra_w, height));
@@ -4082,7 +4089,7 @@ index 4f462c6..86d3fd7 100644
                  Rectangle::new(loc, size)
              }
              InsertPosition::Floating => return None,
-@@ -2579,10 +2966,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2625,10 +2978,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              };
              hint_area.loc.x -= view_offset;
          } else {
@@ -4095,7 +4102,7 @@ index 4f462c6..86d3fd7 100644
      }
  
      /// Returns the geometry of the active window relative to and clamped to the view.
-@@ -2602,11 +2989,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2648,11 +3001,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
          let view = Rectangle::from_size(self.view_size);
          view.intersection(window_rect)
@@ -4110,7 +4117,7 @@ index 4f462c6..86d3fd7 100644
          for (col, col_x) in zip(&self.columns, col_xs) {
              for (tile, pos) in col.tiles() {
                  if tile.window().id() == id {
-@@ -2625,17 +3013,19 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2671,17 +3025,19 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                          target.loc -= tile.window_loc();
                          target
                      } else {
@@ -4133,7 +4140,7 @@ index 4f462c6..86d3fd7 100644
                  }
              }
          }
-@@ -2809,51 +3199,52 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2855,51 +3211,52 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          // NOTE: This logic won't work entirely correctly with small fixed-size maximized windows
          // (they have a different area and padding).
  
@@ -4206,7 +4213,7 @@ index 4f462c6..86d3fd7 100644
              // Nowhere to expand.
              return;
          }
-@@ -2868,15 +3259,18 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -2914,15 +3271,18 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              return;
          }
  
@@ -4230,7 +4237,7 @@ index 4f462c6..86d3fd7 100644
          // Just in case.
          self.animate_view_offset_to_column(None, self.active_column_idx, None);
      }
-@@ -2973,7 +3367,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3019,7 +3379,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
          // Draw the closing windows on top of the other windows.
          if layer.is_normal() {
@@ -4240,9 +4247,9 @@ index 4f462c6..86d3fd7 100644
 +                self.map_size_out(self.view_size),
 +            );
              for closing in self.closing_windows.iter().rev() {
-                 let elem = closing.render(ctx.as_gles(), view_rect, scale);
-                 push(elem.into());
-@@ -2996,13 +3393,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+                 if let Some(elem) = closing.render(ctx.as_gles(), view_rect, scale) {
+                     push(elem.into());
+@@ -3043,13 +3406,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
              // Draw the tab indicator on top.
              {
@@ -4259,7 +4266,7 @@ index 4f462c6..86d3fd7 100644
                  // Round to physical pixels.
                  let tile_pos = tile_pos.to_physical_precise_round(scale).to_logical(scale);
  
-@@ -3032,6 +3430,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3079,6 +3443,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
      pub fn window_under(&self, pos: Point<f64, Logical>) -> Option<(&W, HitType)> {
          // This matches self.tiles_with_render_positions().
@@ -4267,7 +4274,7 @@ index 4f462c6..86d3fd7 100644
          let scale = self.scale;
          for (col, col_pos) in self.columns_with_render_positions() {
              // Hit the tab indicator.
-@@ -3042,7 +3441,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3089,7 +3454,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                      col.tab_indicator_area(),
                      col.tiles.len(),
                      scale,
@@ -4276,7 +4283,7 @@ index 4f462c6..86d3fd7 100644
                  ) {
                      let hit = HitType::Activate {
                          is_tab_indicator: true,
-@@ -3059,9 +3458,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3106,9 +3471,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                  let tile_pos = col_pos + tile_off + tile.render_offset();
                  // Round to physical pixels.
                  let tile_pos = tile_pos.to_physical_precise_round(scale).to_logical(scale);
@@ -4289,7 +4296,7 @@ index 4f462c6..86d3fd7 100644
                  }
              }
          }
-@@ -3183,34 +3583,34 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3230,34 +3596,34 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          let view_offset = gesture.tracker.pos() + gesture.delta_from_tracker;
  
          // Clamp it so that it doesn't go too much out of bounds.
@@ -4337,10 +4344,14 @@ index 4f462c6..86d3fd7 100644
          let clamped_offset = view_offset.clamp(min_offset, max_offset);
  
          gesture.delta_from_tracker += clamped_offset - view_offset;
-@@ -3254,275 +3654,19 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3301,258 +3667,20 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          let end_pos = gesture.tracker.projected_end_pos() * norm_factor;
          let target_view_offset = end_pos + gesture.delta_from_tracker;
  
+-        let active_col_x = self.column_x(self.active_column_idx);
+-        let current_view_pos = active_col_x + current_view_offset;
+-        let target_view_pos = active_col_x + target_view_offset;
+-
 -        // Compute the snapping points. These are where the view aligns with column boundaries on
 -        // either side.
 -        struct Snap {
@@ -4386,149 +4397,128 @@ index 4f462c6..86d3fd7 100644
 -            let view_width = self.view_size.w;
 -            let gaps = self.options.layout.gaps;
 -
--            let snap_points =
--                |col_x, col: &Column<W>, prev_col_w: Option<f64>, next_col_w: Option<f64>| {
--                    let col_w = col.width();
--                    let mode = col.sizing_mode();
--
--                    let area = if mode.is_maximized() {
--                        self.parent_area
--                    } else {
--                        self.working_area
--                    };
--
--                    let left_strut = area.loc.x;
--                    let right_strut = self.view_size.w - area.size.w - area.loc.x;
--
--                    // Normal columns align with the working area, but fullscreen columns align with
--                    // the view size.
--                    if mode.is_fullscreen() {
--                        let left = col_x;
--                        let right = left + col_w;
--                        (left, right)
--                    } else {
--                        // Logic from compute_new_view_offset.
--                        let padding = if mode.is_maximized() {
--                            0.
--                        } else {
--                            ((area.size.w - col_w) / 2.).clamp(0., gaps)
--                        };
--
--                        let center = if area.size.w <= col_w {
--                            col_x - left_strut
--                        } else {
--                            col_x - (area.size.w - col_w) / 2. - left_strut
--                        };
--                        let is_overflowing = |adj_col_w: Option<f64>| {
--                            center_on_overflow
--                                && adj_col_w
--                                    .filter(|adj_col_w| {
--                                        // NOTE: This logic won't work entirely correctly with small
--                                        // fixed-size maximized windows (they have a different area
--                                        // and padding).
--                                        center_on_overflow
--                                            && adj_col_w + 3.0 * gaps + col_w > area.size.w
--                                    })
--                                    .is_some()
--                        };
--
--                        let left = if is_overflowing(next_col_w) {
--                            center
--                        } else {
--                            col_x - padding - left_strut
--                        };
--                        let right = if is_overflowing(prev_col_w) {
--                            center + view_width
--                        } else {
--                            col_x + col_w + padding + right_strut
--                        };
--                        (left, right)
--                    }
--                };
--
--            // Prevent the gesture from snapping further than the first/last column, as this is
--            // generally undesired.
+-            // The first column's left snap and the last column's right snap, for restricting the
+-            // view gesture from easily going past them (since that is generally annoying).
 -            //
--            // It's ok if leftmost_snap is > rightmost_snap (this happens if the columns on a
--            // workspace total up to less than the workspace width).
--
 -            // The first column's left snap isn't actually guaranteed to be the *leftmost* snap.
 -            // With weird enough left strut and perhaps a maximized small fixed-size window, you
 -            // can make the second window's left snap be further to the left than the first
 -            // window's. The same goes for the rightmost snap.
--            //
--            // This isn't actually a big problem because it's very much an obscure edge case. Just
--            // need to make sure the code doesn't panic when that happens.
--            let leftmost_snap = snap_points(
--                0.,
--                &self.columns[0],
--                None,
--                self.columns.get(1).map(|c| c.width()),
--            )
--            .0;
+-            let mut leftmost_snap = None;
+-            let mut rightmost_snap = None;
 -            let last_col_idx = self.columns.len() - 1;
--            let last_col_x = self
--                .columns
--                .iter()
--                .take(last_col_idx)
--                .fold(0., |col_x, col| col_x + col.width() + gaps);
--            let rightmost_snap = snap_points(
--                last_col_x,
--                &self.columns[last_col_idx],
--                last_col_idx
--                    .checked_sub(1)
--                    .and_then(|idx| self.columns.get(idx).map(|c| c.width())),
--                None,
--            )
--            .1 - view_width;
--
--            snapping_points.push(Snap {
--                view_pos: leftmost_snap,
--                col_idx: 0,
--            });
--            snapping_points.push(Snap {
--                view_pos: rightmost_snap,
--                col_idx: last_col_idx,
--            });
--
--            let mut push = |col_idx, left, right| {
--                if leftmost_snap < left && left < rightmost_snap {
--                    snapping_points.push(Snap {
--                        view_pos: left,
--                        col_idx,
--                    });
--                }
--
--                let right = right - view_width;
--                if leftmost_snap < right && right < rightmost_snap {
--                    snapping_points.push(Snap {
--                        view_pos: right,
--                        col_idx,
--                    });
--                }
--            };
 -
 -            let mut col_x = 0.;
 -            for (col_idx, col) in self.columns.iter().enumerate() {
--                let (left, right) = snap_points(
--                    col_x,
--                    col,
--                    col_idx
--                        .checked_sub(1)
--                        .and_then(|idx| self.columns.get(idx).map(|c| c.width())),
--                    self.columns.get(col_idx + 1).map(|c| c.width()),
--                );
--                push(col_idx, left, right);
+-                let col_w = col.width();
+-                let mode = col.sizing_mode();
 -
--                col_x += col.width() + gaps;
+-                let area = if mode.is_maximized() {
+-                    self.parent_area
+-                } else {
+-                    self.working_area
+-                };
+-
+-                let left_strut = area.loc.x;
+-                let right_strut = self.view_size.w - area.size.w - area.loc.x;
+-
+-                // Normal columns align with the working area, but fullscreen columns align with
+-                // the view size.
+-                if mode.is_fullscreen() {
+-                    let view_pos = col_x;
+-                    snapping_points.push(Snap { view_pos, col_idx });
+-
+-                    if col_idx == 0 {
+-                        leftmost_snap = Some(view_pos);
+-                    } else if col_idx == last_col_idx {
+-                        rightmost_snap = Some(view_pos);
+-                    }
+-                } else {
+-                    // Logic from compute_new_view_offset.
+-                    let padding = if mode.is_maximized() {
+-                        0.
+-                    } else {
+-                        ((area.size.w - col_w) / 2.).clamp(0., gaps)
+-                    };
+-
+-                    // Always add the center snap for convenience, especially on ultrawides.
+-                    let center = if area.size.w <= col_w {
+-                        col_x - left_strut
+-                    } else {
+-                        col_x - (area.size.w - col_w) / 2. - left_strut
+-                    };
+-                    snapping_points.push(Snap {
+-                        view_pos: center,
+-                        col_idx,
+-                    });
+-
+-                    // Initialize our boundary snaps in case the overflowing check is true.
+-                    if col_idx == 0 {
+-                        leftmost_snap = Some(center);
+-                    } else if col_idx == last_col_idx {
+-                        rightmost_snap = Some(center);
+-                    }
+-
+-                    let is_overflowing = |adj_col_w: Option<f64>| {
+-                        center_on_overflow
+-                            && adj_col_w
+-                                .filter(|adj_col_w| {
+-                                    // NOTE: This logic won't work entirely correctly with small
+-                                    // fixed-size maximized windows (they have a different area
+-                                    // and padding).
+-                                    center_on_overflow
+-                                        && adj_col_w + 3.0 * gaps + col_w > area.size.w
+-                                })
+-                                .is_some()
+-                    };
+-
+-                    let next_col_w = self.columns.get(col_idx + 1).map(|c| c.width());
+-                    if !is_overflowing(next_col_w) {
+-                        let view_pos = col_x - padding - left_strut;
+-                        snapping_points.push(Snap { view_pos, col_idx });
+-
+-                        if col_idx == 0 {
+-                            leftmost_snap = Some(view_pos);
+-                        }
+-                    }
+-
+-                    let prev_col_w = col_idx
+-                        .checked_sub(1)
+-                        .and_then(|idx| self.columns.get(idx).map(|c| c.width()));
+-                    if !is_overflowing(prev_col_w) {
+-                        let view_pos = col_x + col_w + padding + right_strut - view_width;
+-                        snapping_points.push(Snap { view_pos, col_idx });
+-
+-                        if col_idx == last_col_idx {
+-                            rightmost_snap = Some(view_pos);
+-                        }
+-                    }
+-                }
+-
+-                col_x += col_w + gaps;
+-            }
+-
+-            // Prevent the gesture from easily snapping further than the first/last column,
+-            // as this is generally undesired.
+-            if let Some((mut left, mut right)) = Option::zip(leftmost_snap, rightmost_snap) {
+-                // If the columns on a workspace total up to less than the workspace width,
+-                // left will be > right. In this case, we still want to allow intermediate snaps.
+-                if left > right {
+-                    std::mem::swap(&mut left, &mut right);
+-                }
+-
+-                // If the user intentionally released the gesture far enough, then allow snapping
+-                // past the edge. That is convenient on ultrawides.
+-                snapping_points.retain(|snap| {
+-                    (current_view_pos < left || left <= snap.view_pos)
+-                        && (right < current_view_pos || snap.view_pos <= right)
+-                });
 -            }
 -        }
 -
 -        // Find the closest snapping point.
 -        snapping_points.sort_by_key(|snap| NotNan::new(snap.view_pos).unwrap());
 -
--        let active_col_x = self.column_x(self.active_column_idx);
--        let target_view_pos = active_col_x + target_view_offset;
 -        let target_snap = snapping_points
 -            .iter()
 -            .min_by_key(|snap| NotNan::new((snap.view_pos - target_view_pos).abs()).unwrap())
@@ -4544,14 +4534,16 @@ index 4f462c6..86d3fd7 100644
 -                    let col_x = self.column_x(col_idx);
 -                    let col_w = col.width();
 -                    let mode = col.sizing_mode();
-+        let snapping_points = self.collect_view_snaps();
- 
+-
 -                    let area = if mode.is_maximized() {
 -                        self.parent_area
 -                    } else {
 -                        self.working_area
 -                    };
--
++        let active_column_main = self.column_main_pos(self.active_column_idx);
++        let current_view_main = active_column_main + current_view_offset;
++        let target_view_main = active_column_main + target_view_offset;
+ 
 -                    let left_strut = area.loc.x;
 -
 -                    if mode.is_fullscreen() {
@@ -4608,8 +4600,7 @@ index 4f462c6..86d3fd7 100644
 -                }
 -            }
 -        }
-+        let active_column_main = self.column_main_pos(self.active_column_idx);
-+        let target_view_main = active_column_main + target_view_offset;
++        let snapping_points = self.collect_view_snaps(current_view_main);
 +        let target_snap = self.closest_view_snap(&snapping_points, target_view_main);
 +        let new_col_idx = self.furthest_visible_column_from_snap(
 +            target_snap,
@@ -4624,7 +4615,7 @@ index 4f462c6..86d3fd7 100644
  
          if self.active_column_idx != new_col_idx {
              self.view_offset_to_restore = None;
-@@ -3530,11 +3674,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3560,11 +3688,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
  
          self.active_column_idx = new_col_idx;
  
@@ -4638,7 +4629,7 @@ index 4f462c6..86d3fd7 100644
              target_view_offset,
              velocity,
              self.options.animations.horizontal_view_movement.0,
-@@ -3579,6 +3723,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3609,6 +3737,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              return false;
          }
  
@@ -4647,7 +4638,7 @@ index 4f462c6..86d3fd7 100644
          let col = self
              .columns
              .iter_mut()
-@@ -3595,7 +3741,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3625,7 +3755,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              .find(|tile| tile.window().id() == &window)
              .unwrap();
  
@@ -4657,7 +4648,7 @@ index 4f462c6..86d3fd7 100644
  
          let resize = InteractiveResize {
              window,
-@@ -3622,6 +3769,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+@@ -3652,6 +3783,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
              return false;
          }
  
@@ -4665,7 +4656,7 @@ index 4f462c6..86d3fd7 100644
          let is_centering = self.is_centering_focused_column();
  
          let col = self
-@@ -3950,18 +4098,18 @@ impl ColumnData {
+@@ -3980,18 +4112,18 @@ impl ColumnData {
  }
  
  impl TileData {
@@ -4688,7 +4679,7 @@ index 4f462c6..86d3fd7 100644
          self.interactively_resizing_by_left_edge = tile
              .window()
              .interactive_resize_data()
-@@ -4077,6 +4225,9 @@ impl<W: LayoutElement> Column<W> {
+@@ -4106,6 +4238,9 @@ impl<W: LayoutElement> Column<W> {
          scale: f64,
          options: Rc<Options>,
      ) {
@@ -4698,7 +4689,7 @@ index 4f462c6..86d3fd7 100644
          let mut update_sizes = false;
  
          if self.view_size != view_size
-@@ -4097,6 +4248,10 @@ impl<W: LayoutElement> Column<W> {
+@@ -4126,6 +4261,10 @@ impl<W: LayoutElement> Column<W> {
              update_sizes = true;
          }
  
@@ -4709,7 +4700,7 @@ index 4f462c6..86d3fd7 100644
          if self.options.layout.gaps != options.layout.gaps {
              update_sizes = true;
          }
-@@ -4112,8 +4267,8 @@ impl<W: LayoutElement> Column<W> {
+@@ -4141,8 +4280,8 @@ impl<W: LayoutElement> Column<W> {
          }
  
          for (tile, data) in zip(&mut self.tiles, &mut self.data) {
@@ -4720,7 +4711,7 @@ index 4f462c6..86d3fd7 100644
          }
  
          self.tab_indicator
-@@ -4254,6 +4409,18 @@ impl<W: LayoutElement> Column<W> {
+@@ -4283,6 +4422,18 @@ impl<W: LayoutElement> Column<W> {
          }
      }
  
@@ -4739,7 +4730,7 @@ index 4f462c6..86d3fd7 100644
      pub fn render_offset(&self) -> Point<f64, Logical> {
          let mut offset = Point::from((0., 0.));
  
-@@ -4444,10 +4611,14 @@ impl<W: LayoutElement> Column<W> {
+@@ -4473,10 +4624,14 @@ impl<W: LayoutElement> Column<W> {
      }
  
      fn add_tile_at(&mut self, idx: usize, mut tile: Tile<W>) {
@@ -4756,7 +4747,7 @@ index 4f462c6..86d3fd7 100644
          let mut prev_offsets = Vec::with_capacity(self.tiles.len() + 1);
          prev_offsets.extend(self.tile_offsets().take(self.tiles.len()));
  
-@@ -4456,8 +4627,10 @@ impl<W: LayoutElement> Column<W> {
+@@ -4485,8 +4640,10 @@ impl<W: LayoutElement> Column<W> {
              self.is_pending_maximized = false;
          }
  
@@ -4769,7 +4760,7 @@ index 4f462c6..86d3fd7 100644
          self.tiles.insert(idx, tile);
          self.update_tile_sizes(true);
  
-@@ -4473,6 +4646,8 @@ impl<W: LayoutElement> Column<W> {
+@@ -4502,6 +4659,8 @@ impl<W: LayoutElement> Column<W> {
      }
  
      fn update_window(&mut self, window: &W::Id) {
@@ -4778,7 +4769,7 @@ index 4f462c6..86d3fd7 100644
          let (tile_idx, tile) = self
              .tiles
              .iter_mut()
-@@ -4483,7 +4658,7 @@ impl<W: LayoutElement> Column<W> {
+@@ -4512,7 +4671,7 @@ impl<W: LayoutElement> Column<W> {
          let prev_height = self.data[tile_idx].size.h;
  
          tile.update_window();
@@ -4787,7 +4778,7 @@ index 4f462c6..86d3fd7 100644
  
          let offset = prev_height - self.data[tile_idx].size.h;
  
-@@ -4499,7 +4674,7 @@ impl<W: LayoutElement> Column<W> {
+@@ -4528,7 +4687,7 @@ impl<W: LayoutElement> Column<W> {
              if tile.resize_animation().is_some() {
                  // If there's a resize animation (that may have just started in
                  // tile.update_window()), then the apparent size change is smooth with no sudden
@@ -4796,7 +4787,7 @@ index 4f462c6..86d3fd7 100644
                  for tile in &mut self.tiles[tile_idx + 1..] {
                      tile.animate_move_y_from_with_config(
                          offset,
-@@ -4515,9 +4690,9 @@ impl<W: LayoutElement> Column<W> {
+@@ -4544,9 +4703,9 @@ impl<W: LayoutElement> Column<W> {
                  // The latter case could also cancel an ongoing resize animation.
                  //
                  // Now, stationary tiles below shouldn't react to this offset change in any way,
@@ -4809,7 +4800,7 @@ index 4f462c6..86d3fd7 100644
                  //
                  // Notably, this is necessary to fix the animation jump when resizing height back
                  // and forth in quick succession (in a way that cancels the resize animation).
-@@ -4537,17 +4712,17 @@ impl<W: LayoutElement> Column<W> {
+@@ -4566,17 +4725,17 @@ impl<W: LayoutElement> Column<W> {
          }
      }
  
@@ -4830,7 +4821,7 @@ index 4f462c6..86d3fd7 100644
          let working_size = self.working_area.size;
          let gaps = self.options.layout.gaps;
          let extra = self.extra_size();
-@@ -4560,11 +4735,24 @@ impl<W: LayoutElement> Column<W> {
+@@ -4598,11 +4757,23 @@ impl<W: LayoutElement> Column<W> {
          }
      }
  
@@ -4845,7 +4836,6 @@ index 4f462c6..86d3fd7 100644
 +    fn window_cross_span_for_tile_cross_span(&self, tile: &Tile<W>, tile_cross_span: f64) -> f64 {
 +        tile.window_height_for_tile_height(tile_cross_span)
 +    }
-+
      fn update_tile_sizes(&mut self, animate: bool) {
          self.update_tile_sizes_with_transaction(animate, Transaction::new());
      }
@@ -4855,7 +4845,7 @@ index 4f462c6..86d3fd7 100644
          let sizing_mode = self.pending_sizing_mode();
          if matches!(sizing_mode, SizingMode::Fullscreen | SizingMode::Maximized) {
              for (tile_idx, tile) in self.tiles.iter_mut().enumerate() {
-@@ -4579,7 +4767,11 @@ impl<W: LayoutElement> Column<W> {
+@@ -4617,7 +4788,11 @@ impl<W: LayoutElement> Column<W> {
                  if matches!(sizing_mode, SizingMode::Fullscreen) {
                      tile.request_fullscreen(animate, transaction);
                  } else {
@@ -4868,7 +4858,7 @@ index 4f462c6..86d3fd7 100644
                  }
              }
              return;
-@@ -4591,6 +4783,7 @@ impl<W: LayoutElement> Column<W> {
+@@ -4629,6 +4804,7 @@ impl<W: LayoutElement> Column<W> {
              .tiles
              .iter()
              .map(Tile::min_size_nonfullscreen)
@@ -4876,7 +4866,7 @@ index 4f462c6..86d3fd7 100644
              .map(|mut size| {
                  size.w = size.w.max(1.);
                  size.h = size.h.max(1.);
-@@ -4601,31 +4794,32 @@ impl<W: LayoutElement> Column<W> {
+@@ -4639,31 +4815,32 @@ impl<W: LayoutElement> Column<W> {
              .tiles
              .iter()
              .map(Tile::max_size_nonfullscreen)
@@ -4917,7 +4907,7 @@ index 4f462c6..86d3fd7 100644
              ColumnWidth::Proportion(1.)
          } else {
              self.width
-@@ -4634,20 +4828,20 @@ impl<W: LayoutElement> Column<W> {
+@@ -4672,20 +4849,20 @@ impl<W: LayoutElement> Column<W> {
          let working_size = self.working_area.size;
          let extra_size = self.extra_size();
  
@@ -4945,7 +4935,7 @@ index 4f462c6..86d3fd7 100644
                      .iter()
                      .enumerate()
                      .filter(|(idx, _)| *idx != non_auto_idx)
-@@ -4655,52 +4849,61 @@ impl<W: LayoutElement> Column<W> {
+@@ -4693,52 +4870,61 @@ impl<W: LayoutElement> Column<W> {
                      .sum::<f64>();
  
                  let tile = &self.tiles[non_auto_idx];
@@ -5031,7 +5021,7 @@ index 4f462c6..86d3fd7 100644
                  .iter()
                  .find_map(|h| {
                      if let WindowHeight::Fixed(h) = h {
-@@ -4709,32 +4912,32 @@ impl<W: LayoutElement> Column<W> {
+@@ -4747,32 +4933,32 @@ impl<W: LayoutElement> Column<W> {
                          None
                      }
                  })
@@ -5077,7 +5067,7 @@ index 4f462c6..86d3fd7 100644
              if min_size.h == max_size.h {
                  *h = WindowHeight::Fixed(min_size.h);
              }
-@@ -4745,12 +4948,12 @@ impl<W: LayoutElement> Column<W> {
+@@ -4783,12 +4969,12 @@ impl<W: LayoutElement> Column<W> {
                  }
                  *h = f64::max(*h, min_size.h);
  
@@ -5092,7 +5082,7 @@ index 4f462c6..86d3fd7 100644
              .iter()
              .filter_map(|h| {
                  if let WindowHeight::Auto { weight } = *h {
-@@ -4761,62 +4964,61 @@ impl<W: LayoutElement> Column<W> {
+@@ -4799,62 +4985,61 @@ impl<W: LayoutElement> Column<W> {
              })
              .sum();
  
@@ -5189,7 +5179,7 @@ index 4f462c6..86d3fd7 100644
                  let weight = match *h {
                      WindowHeight::Auto { weight } => weight,
                      WindowHeight::Fixed(_) => continue,
-@@ -4824,14 +5026,17 @@ impl<W: LayoutElement> Column<W> {
+@@ -4862,14 +5047,17 @@ impl<W: LayoutElement> Column<W> {
                  };
                  let factor = weight / total_weight;
  
@@ -5213,7 +5203,7 @@ index 4f462c6..86d3fd7 100644
                  total_weight -= weight;
                  auto_tiles_left -= 1;
              }
-@@ -4839,12 +5044,12 @@ impl<W: LayoutElement> Column<W> {
+@@ -4877,12 +5065,12 @@ impl<W: LayoutElement> Column<W> {
              assert_eq!(auto_tiles_left, 0);
          }
  
@@ -5229,7 +5219,7 @@ index 4f462c6..86d3fd7 100644
  
              // In tabbed mode, only the visible window participates in the transaction.
              let is_active = tile_idx == self.active_tile_idx;
-@@ -4859,7 +5064,7 @@ impl<W: LayoutElement> Column<W> {
+@@ -4897,7 +5085,7 @@ impl<W: LayoutElement> Column<W> {
      }
  
      fn width(&self) -> f64 {
@@ -5238,7 +5228,7 @@ index 4f462c6..86d3fd7 100644
              .data
              .iter()
              .map(|data| NotNan::new(data.size.w).unwrap())
-@@ -4869,10 +5074,10 @@ impl<W: LayoutElement> Column<W> {
+@@ -4907,10 +5095,10 @@ impl<W: LayoutElement> Column<W> {
  
          if self.display_mode == ColumnDisplay::Tabbed && self.sizing_mode().is_normal() {
              let extra_size = self.tab_indicator.extra_size(self.tiles.len(), self.scale);
@@ -5251,14 +5241,14 @@ index 4f462c6..86d3fd7 100644
      }
  
      fn focus_index(&mut self, index: u8) {
-@@ -4896,50 +5101,39 @@ impl<W: LayoutElement> Column<W> {
+@@ -4934,58 +5122,43 @@ impl<W: LayoutElement> Column<W> {
          self.activate_idx(self.tiles.len() - 1);
      }
  
--    fn move_up(&mut self) -> bool {
+-    fn move_up(&mut self, focus: bool) -> bool {
 -        let new_idx = self.active_tile_idx.saturating_sub(1);
 -        if self.active_tile_idx == new_idx {
-+    fn move_active_tile_to_adjacent(&mut self, new_idx: usize) -> bool {
++    fn move_active_tile_to_adjacent(&mut self, new_idx: usize, focus: bool) -> bool {
 +        let old_idx = self.active_tile_idx;
 +        if old_idx == new_idx {
              return false;
@@ -5275,7 +5265,11 @@ index 4f462c6..86d3fd7 100644
 -        self.data.swap(self.active_tile_idx, new_idx);
 +        self.tiles.swap(old_idx, new_idx);
 +        self.data.swap(old_idx, new_idx);
-         self.active_tile_idx = new_idx;
+         if focus {
+             self.active_tile_idx = new_idx;
+         } else {
+             self.tiles[self.active_tile_idx].ensure_alpha_animates_to_1();
+         }
  
 -        // Animate the movement.
 -        let new_active_y = self.tile_offset(new_idx).y;
@@ -5293,12 +5287,12 @@ index 4f462c6..86d3fd7 100644
          true
      }
  
-+    fn move_up(&mut self) -> bool {
++    fn move_up(&mut self, focus: bool) -> bool {
 +        let new_idx = self.active_tile_idx.saturating_sub(1);
-+        self.move_active_tile_to_adjacent(new_idx)
++        self.move_active_tile_to_adjacent(new_idx, focus)
 +    }
 +
-     fn move_down(&mut self) -> bool {
+     fn move_down(&mut self, focus: bool) -> bool {
          let new_idx = min(self.active_tile_idx + 1, self.tiles.len() - 1);
 -        if self.active_tile_idx == new_idx {
 -            return false;
@@ -5311,7 +5305,11 @@ index 4f462c6..86d3fd7 100644
 -
 -        self.tiles.swap(self.active_tile_idx, new_idx);
 -        self.data.swap(self.active_tile_idx, new_idx);
--        self.active_tile_idx = new_idx;
+-        if focus {
+-            self.active_tile_idx = new_idx;
+-        } else {
+-            self.tiles[self.active_tile_idx].ensure_alpha_animates_to_1();
+-        }
 -
 -        // Animate the movement.
 -        let new_active_y = self.tile_offset(new_idx).y;
@@ -5319,11 +5317,11 @@ index 4f462c6..86d3fd7 100644
 -        self.tiles[new_idx - 1].animate_move_y_from(next_y - active_y);
 -
 -        true
-+        self.move_active_tile_to_adjacent(new_idx)
++        self.move_active_tile_to_adjacent(new_idx, focus)
      }
  
      fn toggle_width(&mut self, tile_idx: Option<usize>, forwards: bool) {
-@@ -4956,15 +5150,15 @@ impl<W: LayoutElement> Column<W> {
+@@ -5002,15 +5175,15 @@ impl<W: LayoutElement> Column<W> {
              (idx + if forwards { 1 } else { len - 1 }) % len
          } else {
              let tile = &self.tiles[tile_idx];
@@ -5342,7 +5340,7 @@ index 4f462c6..86d3fd7 100644
  
              if forwards {
                  it.position(|resolved| {
-@@ -5006,19 +5200,19 @@ impl<W: LayoutElement> Column<W> {
+@@ -5052,19 +5225,19 @@ impl<W: LayoutElement> Column<W> {
      }
  
      fn set_column_width(&mut self, change: SizeChange, tile_idx: Option<usize>, animate: bool) {
@@ -5367,7 +5365,7 @@ index 4f462c6..86d3fd7 100644
              (_, SizeChange::SetFixed(fixed)) => {
                  // As a special case, setting a fixed column width will compute it in such a way
                  // that the specified (usually active) window gets that width. This is the
-@@ -5026,34 +5220,35 @@ impl<W: LayoutElement> Column<W> {
+@@ -5072,29 +5245,29 @@ impl<W: LayoutElement> Column<W> {
                  let tile_idx = tile_idx.unwrap_or(self.active_tile_idx);
                  let tile = &self.tiles[tile_idx];
                  ColumnWidth::Fixed(
@@ -5395,18 +5393,10 @@ index 4f462c6..86d3fd7 100644
 +                ColumnWidth::Proportion(new_proportion)
              }
              (ColumnWidth::Fixed(_), SizeChange::AdjustProportion(delta)) => {
--                let full = self.working_area.size.w - self.options.layout.gaps;
--                let current = if full == 0. {
-+                let available_main_span = self.working_area.size.w - self.options.layout.gaps;
-+                let current_proportion = if available_main_span == 0. {
-                     1.
-                 } else {
--                    (current_px + self.options.layout.gaps + self.extra_size().w) / full
-+                    (current_main_span + self.options.layout.gaps + self.extra_size().w)
-+                        / available_main_span
-                 };
+-                let current = self.width_px_to_proportion(current_px);
 -                let proportion = (current + delta / 100.).clamp(0., MAX_F);
 -                ColumnWidth::Proportion(proportion)
++                let current_proportion = self.width_px_to_proportion(current_main_span);
 +                let new_proportion = (current_proportion + delta / 100.).clamp(0., MAX_PROPORTION);
 +                ColumnWidth::Proportion(new_proportion)
              }
@@ -5417,7 +5407,7 @@ index 4f462c6..86d3fd7 100644
          self.preset_width_idx = None;
          self.is_full_width = false;
          self.is_pending_maximized = false;
-@@ -5072,55 +5267,66 @@ impl<W: LayoutElement> Column<W> {
+@@ -5113,55 +5286,66 @@ impl<W: LayoutElement> Column<W> {
              self.convert_heights_to_auto();
          }
  
@@ -5507,7 +5497,7 @@ index 4f462c6..86d3fd7 100644
  
          // Clamp it against the window height constraints.
          let win = &self.tiles[tile_idx].window();
-@@ -5128,13 +5334,14 @@ impl<W: LayoutElement> Column<W> {
+@@ -5169,13 +5353,14 @@ impl<W: LayoutElement> Column<W> {
          let max_h = win.max_size().h;
  
          if max_h > 0 {
@@ -5525,7 +5515,7 @@ index 4f462c6..86d3fd7 100644
          self.is_pending_maximized = false;
          self.update_tile_sizes(animate);
      }
-@@ -5172,7 +5379,7 @@ impl<W: LayoutElement> Column<W> {
+@@ -5213,7 +5398,7 @@ impl<W: LayoutElement> Column<W> {
                  (idx + if forwards { 1 } else { len - 1 }) % len
              }
              _ => {
@@ -5534,7 +5524,7 @@ index 4f462c6..86d3fd7 100644
                  let tile = &self.tiles[tile_idx];
  
                  let mut it = self
-@@ -5182,23 +5389,28 @@ impl<W: LayoutElement> Column<W> {
+@@ -5223,23 +5408,28 @@ impl<W: LayoutElement> Column<W> {
                      .iter()
                      .copied()
                      .map(|preset| {
@@ -5568,7 +5558,7 @@ index 4f462c6..86d3fd7 100644
                      })
                      .unwrap_or(len - 1)
                  }
-@@ -5217,7 +5429,7 @@ impl<W: LayoutElement> Column<W> {
+@@ -5258,7 +5448,7 @@ impl<W: LayoutElement> Column<W> {
      /// One case where apparent heights will not be preserved is when the column is taller than the
      /// working area.
      fn convert_heights_to_auto(&mut self) {
@@ -5577,7 +5567,7 @@ index 4f462c6..86d3fd7 100644
  
          // Weights are invariant to multiplication: a column with weights 2, 2, 1 is equivalent to
          // a column with weights 4, 4, 2. So we find the median window height and use that as 1.
-@@ -5265,7 +5477,7 @@ impl<W: LayoutElement> Column<W> {
+@@ -5306,7 +5496,7 @@ impl<W: LayoutElement> Column<W> {
          // Animate the movement.
          //
          // We're doing some shortcuts here because we know that currently normal vs. tabbed can
@@ -5586,7 +5576,7 @@ index 4f462c6..86d3fd7 100644
          //
          // Doing it this way to avoid storing all tile positions in a vector. If more display modes
          // are added it might be simpler to just collect everything into a smallvec.
-@@ -5274,18 +5486,17 @@ impl<W: LayoutElement> Column<W> {
+@@ -5315,18 +5505,17 @@ impl<W: LayoutElement> Column<W> {
          let new_origin = self.tiles_origin();
          let origin_delta = prev_origin - new_origin;
  
@@ -5610,7 +5600,7 @@ index 4f462c6..86d3fd7 100644
              tile.animate_move_from(delta);
          }
  
-@@ -5321,13 +5532,13 @@ impl<W: LayoutElement> Column<W> {
+@@ -5362,13 +5551,13 @@ impl<W: LayoutElement> Column<W> {
          match self.sizing_mode() {
              SizingMode::Normal => (),
              SizingMode::Maximized => {
@@ -5626,7 +5616,7 @@ index 4f462c6..86d3fd7 100644
  
          if self.display_mode == ColumnDisplay::Tabbed {
              origin += self
-@@ -5347,12 +5558,13 @@ impl<W: LayoutElement> Column<W> {
+@@ -5388,12 +5577,13 @@ impl<W: LayoutElement> Column<W> {
          // FIXME: this should take into account always-center-single-column, which means that
          // Column should somehow know when it is being centered due to being the single column on
          // the workspace or some other reason.
@@ -5643,7 +5633,7 @@ index 4f462c6..86d3fd7 100644
              .data
              .iter()
              .map(|data| NotNan::new(data.size.w).unwrap())
-@@ -5360,9 +5572,10 @@ impl<W: LayoutElement> Column<W> {
+@@ -5401,9 +5591,10 @@ impl<W: LayoutElement> Column<W> {
              .map(NotNan::into_inner)
              .unwrap_or(0.);
  
@@ -5656,7 +5646,7 @@ index 4f462c6..86d3fd7 100644
          let dummy = TileData {
              height: WindowHeight::auto_1(),
              size: Size::default(),
-@@ -5371,16 +5584,17 @@ impl<W: LayoutElement> Column<W> {
+@@ -5412,16 +5603,17 @@ impl<W: LayoutElement> Column<W> {
          let data = data.chain(iter::once(dummy));
  
          data.map(move |data| {
@@ -5681,7 +5671,7 @@ index 4f462c6..86d3fd7 100644
              }
  
              pos
-@@ -5453,27 +5667,28 @@ impl<W: LayoutElement> Column<W> {
+@@ -5494,27 +5686,28 @@ impl<W: LayoutElement> Column<W> {
          // to be mindful of the case where the active tile is smaller than some other tile in the
          // column. The column assumes the size of the largest tile.
          //
@@ -5726,7 +5716,7 @@ index 4f462c6..86d3fd7 100644
      }
  
      pub fn start_open_animation(&mut self, id: &W::Id) -> bool {
-@@ -5541,11 +5756,11 @@ impl<W: LayoutElement> Column<W> {
+@@ -5582,11 +5775,11 @@ impl<W: LayoutElement> Column<W> {
                  self.pending_sizing_mode(),
                  tile.window().pending_sizing_mode()
              );
@@ -5740,7 +5730,7 @@ index 4f462c6..86d3fd7 100644
              assert_eq!(data, &data2, "tile data must be up to date");
  
              if matches!(data.height, WindowHeight::Fixed(_)) {
-@@ -5561,9 +5776,10 @@ impl<W: LayoutElement> Column<W> {
+@@ -5602,9 +5795,10 @@ impl<W: LayoutElement> Column<W> {
              }
  
              let requested_size = tile.window().requested_size().unwrap();
@@ -5753,7 +5743,7 @@ index 4f462c6..86d3fd7 100644
  
              if !is_tabbed
                  && self.pending_sizing_mode().is_normal()
-@@ -5604,36 +5820,36 @@ impl<W: LayoutElement> Column<W> {
+@@ -5645,36 +5839,36 @@ impl<W: LayoutElement> Column<W> {
  }
  
  fn compute_new_view_offset(
@@ -5808,10 +5798,10 @@ index 4f462c6..86d3fd7 100644
  }
  
 diff --git a/src/layout/tests.rs b/src/layout/tests.rs
-index a2da4ce..fb0f1b8 100644
+index 141ebf9..d954b68 100644
 --- a/src/layout/tests.rs
 +++ b/src/layout/tests.rs
-@@ -3,8 +3,8 @@ use std::cell::{Cell, OnceCell, RefCell};
+@@ -4,8 +4,8 @@ use insta::{assert_compact_debug_snapshot, assert_snapshot};
  use niri_config::utils::Flag;
  use niri_config::workspace::WorkspaceName;
  use niri_config::{
@@ -5822,7 +5812,7 @@ index a2da4ce..fb0f1b8 100644
  };
  use proptest::prelude::*;
  use proptest_derive::Arbitrary;
-@@ -1773,6 +1773,498 @@ fn check_ops_with_options(
+@@ -1889,6 +1889,501 @@ fn check_ops_with_options(
      layout
  }
  
@@ -5987,6 +5977,7 @@ index a2da4ce..fb0f1b8 100644
 +            Op::AddWindow {
 +                params: TestWindowParams::new(1),
 +            },
++            Op::Communicate(1),
 +        ],
 +    );
 +
@@ -6020,6 +6011,7 @@ index a2da4ce..fb0f1b8 100644
 +            Op::AddWindow {
 +                params: TestWindowParams::new(1),
 +            },
++            Op::Communicate(1),
 +        ],
 +    );
 +
@@ -6064,6 +6056,7 @@ index a2da4ce..fb0f1b8 100644
 +            Op::AddWindow {
 +                params: TestWindowParams::new(1),
 +            },
++            Op::Communicate(1),
 +        ],
 +    );
 +
@@ -6130,7 +6123,7 @@ index a2da4ce..fb0f1b8 100644
 +    });
 +    let before = before.unwrap();
 +
-+    check_ops_on_layout(&mut layout, [Op::MoveColumnRight]);
++    check_ops_on_layout(&mut layout, [Op::MoveColumnRight { focus: true }]);
 +
 +    let mut after = None;
 +    layout.with_windows(|win, _, _, layout| {
@@ -6172,7 +6165,7 @@ index a2da4ce..fb0f1b8 100644
 +    });
 +    let before = before.unwrap();
 +
-+    check_ops_on_layout(&mut layout, [Op::MoveWindowDown]);
++    check_ops_on_layout(&mut layout, [Op::MoveWindowDown(true)]);
 +
 +    let mut after = None;
 +    layout.with_windows(|win, _, _, layout| {
@@ -6322,7 +6315,7 @@ index a2da4ce..fb0f1b8 100644
  fn operations_dont_panic() {
      if std::env::var_os("RUN_SLOW_TESTS").is_none() {
 diff --git a/src/layout/tile.rs b/src/layout/tile.rs
-index 7e9b653..20a4185 100644
+index 2ff84fa..afa5d62 100644
 --- a/src/layout/tile.rs
 +++ b/src/layout/tile.rs
 @@ -667,6 +667,12 @@ impl<W: LayoutElement> Tile<W> {
@@ -6339,7 +6332,7 @@ index 7e9b653..20a4185 100644
          if let Some(anim) = &mut self.move_y_animation {
              anim.is_between_workspaces = true;
 diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
-index effa38b..a111a0f 100644
+index 46f169b..6a14e96 100644
 --- a/src/layout/workspace.rs
 +++ b/src/layout/workspace.rs
 @@ -4,7 +4,8 @@ use std::time::Duration;
@@ -6375,7 +6368,7 @@ index effa38b..a111a0f 100644
      pub fn name(&self) -> Option<&String> {
          self.name.as_ref()
      }
-@@ -917,7 +927,10 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -926,7 +936,10 @@ impl<W: LayoutElement> Workspace<W> {
          window: &W,
          width: Option<PresetSize>,
      ) -> ColumnWidth {
@@ -6387,7 +6380,7 @@ index effa38b..a111a0f 100644
          match width {
              PresetSize::Fixed(fixed) => {
                  let mut fixed = f64::from(fixed);
-@@ -937,7 +950,8 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -946,7 +959,8 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_left(&mut self) -> bool {
          if self.floating_is_active.get() {
@@ -6397,7 +6390,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_left()
          }
-@@ -945,7 +959,8 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -954,7 +968,8 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_right(&mut self) -> bool {
          if self.floating_is_active.get() {
@@ -6407,7 +6400,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_right()
          }
-@@ -953,7 +968,7 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -962,7 +977,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_column_first(&mut self) {
          if self.floating_is_active.get() {
@@ -6416,7 +6409,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_column_first();
          }
-@@ -961,7 +976,7 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -970,7 +985,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_column_last(&mut self) {
          if self.floating_is_active.get() {
@@ -6425,7 +6418,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_column_last();
          }
-@@ -995,7 +1010,8 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1004,7 +1019,8 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_down(&mut self) -> bool {
          if self.floating_is_active.get() {
@@ -6435,7 +6428,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_down()
          }
-@@ -1003,7 +1019,8 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1012,7 +1028,8 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_up(&mut self) -> bool {
          if self.floating_is_active.get() {
@@ -6445,7 +6438,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_up()
          }
-@@ -1011,7 +1028,7 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1020,7 +1037,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_down_or_left(&mut self) {
          if self.floating_is_active.get() {
@@ -6454,7 +6447,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_down_or_left();
          }
-@@ -1019,7 +1036,7 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1028,7 +1045,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_down_or_right(&mut self) {
          if self.floating_is_active.get() {
@@ -6463,7 +6456,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_down_or_right();
          }
-@@ -1027,7 +1044,7 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1036,7 +1053,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_up_or_left(&mut self) {
          if self.floating_is_active.get() {
@@ -6472,7 +6465,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_up_or_left();
          }
-@@ -1035,7 +1052,7 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1044,7 +1061,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_up_or_right(&mut self) {
          if self.floating_is_active.get() {
@@ -6481,7 +6474,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_up_or_right();
          }
-@@ -1043,7 +1060,7 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1052,7 +1069,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_window_top(&mut self) {
          if self.floating_is_active.get() {
@@ -6490,7 +6483,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_top();
          }
-@@ -1051,7 +1068,7 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1060,7 +1077,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn focus_window_bottom(&mut self) {
          if self.floating_is_active.get() {
@@ -6499,46 +6492,46 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.focus_bottom();
          }
-@@ -1071,7 +1088,8 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1080,7 +1097,8 @@ impl<W: LayoutElement> Workspace<W> {
  
-     pub fn move_left(&mut self) -> bool {
+     pub fn move_left(&mut self, focus: bool) -> bool {
          if self.floating_is_active.get() {
 -            self.floating.move_left();
 +            self.floating
 +                .move_main(self.axis(), AxisDirection::Backward);
              true
          } else {
-             self.scrolling.move_left()
-@@ -1080,7 +1098,7 @@ impl<W: LayoutElement> Workspace<W> {
+             self.scrolling.move_left(focus)
+@@ -1089,7 +1107,7 @@ impl<W: LayoutElement> Workspace<W> {
  
-     pub fn move_right(&mut self) -> bool {
+     pub fn move_right(&mut self, focus: bool) -> bool {
          if self.floating_is_active.get() {
 -            self.floating.move_right();
 +            self.floating.move_main(self.axis(), AxisDirection::Forward);
              true
          } else {
-             self.scrolling.move_right()
-@@ -1110,7 +1128,8 @@ impl<W: LayoutElement> Workspace<W> {
+             self.scrolling.move_right(focus)
+@@ -1119,7 +1137,8 @@ impl<W: LayoutElement> Workspace<W> {
  
-     pub fn move_down(&mut self) -> bool {
+     pub fn move_down(&mut self, focus: bool) -> bool {
          if self.floating_is_active.get() {
 -            self.floating.move_down();
 +            self.floating
 +                .move_cross(self.axis(), AxisDirection::Forward);
              true
          } else {
-             self.scrolling.move_down()
-@@ -1119,7 +1138,8 @@ impl<W: LayoutElement> Workspace<W> {
+             self.scrolling.move_down(focus)
+@@ -1128,7 +1147,8 @@ impl<W: LayoutElement> Workspace<W> {
  
-     pub fn move_up(&mut self) -> bool {
+     pub fn move_up(&mut self, focus: bool) -> bool {
          if self.floating_is_active.get() {
 -            self.floating.move_up();
 +            self.floating
 +                .move_cross(self.axis(), AxisDirection::Backward);
              true
          } else {
-             self.scrolling.move_up()
-@@ -1206,7 +1226,7 @@ impl<W: LayoutElement> Workspace<W> {
+             self.scrolling.move_up(focus)
+@@ -1215,7 +1235,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn toggle_width(&mut self, forwards: bool) {
          if self.floating_is_active.get() {
@@ -6547,7 +6540,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.toggle_width(forwards);
          }
-@@ -1223,7 +1243,7 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1232,7 +1252,7 @@ impl<W: LayoutElement> Workspace<W> {
  
      pub fn set_column_width(&mut self, change: SizeChange) {
          if self.floating_is_active.get() {
@@ -6556,7 +6549,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.set_window_width(None, change);
          }
-@@ -1233,7 +1253,8 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1242,7 +1262,8 @@ impl<W: LayoutElement> Workspace<W> {
          if window.map_or(self.floating_is_active.get(), |id| {
              self.floating.has_window(id)
          }) {
@@ -6566,7 +6559,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.set_window_width(window, change);
          }
-@@ -1243,7 +1264,8 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1252,7 +1273,8 @@ impl<W: LayoutElement> Workspace<W> {
          if window.map_or(self.floating_is_active.get(), |id| {
              self.floating.has_window(id)
          }) {
@@ -6576,7 +6569,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.set_window_height(window, change);
          }
-@@ -1262,7 +1284,8 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1271,7 +1293,8 @@ impl<W: LayoutElement> Workspace<W> {
          if window.map_or(self.floating_is_active.get(), |id| {
              self.floating.has_window(id)
          }) {
@@ -6586,7 +6579,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.toggle_window_width(window, forwards);
          }
-@@ -1272,7 +1295,8 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1281,7 +1304,8 @@ impl<W: LayoutElement> Workspace<W> {
          if window.map_or(self.floating_is_active.get(), |id| {
              self.floating.has_window(id)
          }) {
@@ -6596,7 +6589,7 @@ index effa38b..a111a0f 100644
          } else {
              self.scrolling.toggle_window_height(window, forwards);
          }
-@@ -1935,16 +1959,17 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -1944,16 +1968,17 @@ impl<W: LayoutElement> Workspace<W> {
          let trigger_width = config.trigger_width;
  
          // This working area intentionally does not include extra struts from Options.
@@ -6622,7 +6615,7 @@ index effa38b..a111a0f 100644
          } else {
              0.
          };
-@@ -2054,8 +2079,12 @@ impl<W: LayoutElement> Workspace<W> {
+@@ -2063,8 +2088,12 @@ impl<W: LayoutElement> Workspace<W> {
              options.layout.background_color.to_array_unpremul(),
          );
  
@@ -6638,10 +6631,10 @@ index effa38b..a111a0f 100644
          assert!(Rc::ptr_eq(&self.options, self.scrolling.options()));
          self.scrolling.verify_invariants();
 diff --git a/src/ui/hotkey_overlay.rs b/src/ui/hotkey_overlay.rs
-index 0b92e47..66737d3 100644
+index 03a0d4a..743e64d 100644
 --- a/src/ui/hotkey_overlay.rs
 +++ b/src/ui/hotkey_overlay.rs
-@@ -488,10 +488,18 @@ fn action_name(action: &Action) -> String {
+@@ -500,10 +500,18 @@ fn action_name(action: &Action) -> String {
          Action::Quit(_) => String::from("Exit niri"),
          Action::ShowHotkeyOverlay => String::from("Show Important Hotkeys"),
          Action::CloseWindow => String::from("Close Focused Window"),
@@ -6651,8 +6644,8 @@ index 0b92e47..66737d3 100644
 +        Action::FocusDown => String::from("Focus Down"),
          Action::FocusColumnLeft => String::from("Focus Column to the Left"),
          Action::FocusColumnRight => String::from("Focus Column to the Right"),
-         Action::MoveColumnLeft => String::from("Move Column Left"),
-         Action::MoveColumnRight => String::from("Move Column Right"),
+         Action::MoveColumnLeft(_) => String::from("Move Column Left"),
+         Action::MoveColumnRight(_) => String::from("Move Column Right"),
 +        Action::MoveLeft => String::from("Move Left"),
 +        Action::MoveRight => String::from("Move Right"),
 +        Action::MoveUp => String::from("Move Up"),
@@ -6661,10 +6654,10 @@ index 0b92e47..66737d3 100644
          Action::FocusWorkspaceUp => String::from("Switch Workspace Up"),
          Action::MoveColumnToWorkspaceDown(_) => String::from("Move Column to Workspace Down"),
 diff --git a/src/ui/mru.rs b/src/ui/mru.rs
-index 5ce7ed0..4916523 100644
+index 6650388..e36b36a 100644
 --- a/src/ui/mru.rs
 +++ b/src/ui/mru.rs
-@@ -1896,7 +1896,8 @@ fn make_dynamic_opened_binds(config: &Config) -> Vec<Bind> {
+@@ -1898,7 +1898,8 @@ fn make_dynamic_opened_binds(config: &Config) -> Vec<Bind> {
          }
  
          let action = match press_action {
@@ -6674,7 +6667,7 @@ index 5ce7ed0..4916523 100644
              | Action::FocusColumnRightOrFirst
              | Action::FocusColumnOrMonitorRight
              | Action::FocusWindowDownOrColumnRight => Action::MruAdvance {
-@@ -1904,7 +1905,8 @@ fn make_dynamic_opened_binds(config: &Config) -> Vec<Bind> {
+@@ -1906,7 +1907,8 @@ fn make_dynamic_opened_binds(config: &Config) -> Vec<Bind> {
                  scope: None,
                  filter: None,
              },

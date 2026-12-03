@@ -35,11 +35,11 @@
     "omz": {
       "flake": false,
       "locked": {
-        "lastModified": 1794830894,
-        "narHash": "sha256-UYJTlDS0bZvr2YPQ+fQHrOTvcwAfnlEjTyl3dU8G4dU=",
+        "lastModified": 1795972183,
+        "narHash": "sha256-yKyX31jrn5gV1DMiGvDeOaWDVnu+nIaiuo0OQErmDh4=",
         "owner": "ohmyzsh",
         "repo": "ohmyzsh",
-        "rev": "c0140703a53eb0d22be44f7bac318d0baacc927c",
+        "rev": "f8277e5043302a15094bedffcaca48e497fbcbac",
         "type": "github"
       },
       "original": {
@@ -51,11 +51,11 @@
     "powerlevel10k": {
       "flake": false,
       "locked": {
-        "lastModified": 1794589567,
-        "narHash": "sha256-fF53hKX23kdtoCHcErnKCiGpiNstDivUklgBmzgqg5Q=",
+        "lastModified": 1795072069,
+        "narHash": "sha256-Plv/JqwPjat0JLW4sKw6KdoB2v4Ol0zSFIldHqj5ku0=",
         "owner": "romkatv",
         "repo": "powerlevel10k",
-        "rev": "64df59615df306c7a8bb37d0a5a1ebc46337dfb1",
+        "rev": "50a35cc8d9f1488d18fb8aea6cddcfc31189cc9f",
         "type": "github"
       },
       "original": {
@@ -81,11 +81,11 @@
     "spaceship": {
       "flake": false,
       "locked": {
-        "lastModified": 1792585208,
-        "narHash": "sha256-j44aLORtyMx3uh2tEhnulksve/yaA1m5Zw/WWXuozrI=",
+        "lastModified": 1795608799,
+        "narHash": "sha256-5ySxQayvfR0wv+6+4NSrX27R76frO7J2GDWJCby8zBY=",
         "owner": "denysdovhan",
         "repo": "spaceship-prompt",
-        "rev": "0676854eb49585d6be2b4faf218de92bbf18ce18",
+        "rev": "ef7f71da63075ac5f842babfe11d9d8a5184feb4",
         "type": "github"
       },
       "original": {

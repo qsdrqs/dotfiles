@@ -7,9 +7,10 @@
 # on top of niri main until the PR merges upstream.
 # Remove this patch from the overlay once that happens.
 diff --git a/docs/wiki/Configuration:-Input.md b/docs/wiki/Configuration:-Input.md
+index f8289de..a6ba4bd 100644
 --- a/docs/wiki/Configuration:-Input.md
 +++ b/docs/wiki/Configuration:-Input.md
-@@ -4,7 +4,8 @@
+@@ -4,7 +4,8 @@ In this section you can configure input devices like keyboard and mouse, and som
  
  There's a section for each device type: `keyboard`, `touchpad`, `mouse`, `trackpoint`, `trackball`, `tablet`, `touch`.
  Settings in those sections will apply to every device of that type.
@@ -19,7 +20,7 @@ diff --git a/docs/wiki/Configuration:-Input.md b/docs/wiki/Configuration:-Input.
  
  All settings at a glance:
  
-@@ -299,6 +300,35 @@
+@@ -299,6 +300,35 @@ Falls back to those when no window is focused (for example, in the overview).
      When the tablet is also mapped to a specific output via `map-to-output`, the `map-to-focused-window` flag will map the tablet to the active window on that output.
      If the tablet isn't mapped to any specific output, it will map the tablet to the current focused window regardless of where it is.
  
@@ -56,9 +57,10 @@ diff --git a/docs/wiki/Configuration:-Input.md b/docs/wiki/Configuration:-Input.
  
  These settings are not specific to a particular input device.
 diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
+index fd049b2..afe453a 100644
 --- a/niri-config/src/input.rs
 +++ b/niri-config/src/input.rs
-@@ -15,8 +15,8 @@
+@@ -21,8 +21,8 @@ pub struct Input {
      pub mouse: Mouse,
      pub trackpoint: Trackpoint,
      pub trackball: Trackball,
@@ -69,7 +71,7 @@ diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
      pub disable_power_key_handling: bool,
      pub warp_mouse_to_focus: Option<WarpMouseToFocus>,
      pub focus_follows_mouse: Option<FocusFollowsMouse>,
-@@ -37,10 +37,10 @@
+@@ -43,10 +43,10 @@ pub struct InputPart {
      pub trackpoint: Option<Trackpoint>,
      #[knuffel(child)]
      pub trackball: Option<Trackball>,
@@ -84,7 +86,7 @@ diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
      #[knuffel(child)]
      pub disable_power_key_handling: Option<Flag>,
      #[knuffel(child)]
-@@ -64,15 +64,7 @@
+@@ -70,15 +70,7 @@ impl MergeWith<InputPart> for Input {
              workspace_auto_back_and_forth,
          );
  
@@ -101,7 +103,7 @@ diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
  
          merge_clone_opt!(
              (self, part),
-@@ -81,6 +73,11 @@
+@@ -87,6 +79,11 @@ impl MergeWith<InputPart> for Input {
              mod_key,
              mod_key_nested,
          );
@@ -113,7 +115,7 @@ diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
      }
  }
  
-@@ -357,8 +354,10 @@
+@@ -366,8 +363,10 @@ impl From<TapButtonMap> for input::TapButtonMap {
      }
  }
  
@@ -125,7 +127,7 @@ diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
      #[knuffel(child)]
      pub off: bool,
      #[knuffel(child, unwrap(arguments))]
-@@ -373,14 +372,89 @@
+@@ -382,8 +381,48 @@ pub struct Tablet {
      pub left_handed: bool,
  }
  
@@ -175,11 +177,10 @@ diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
      #[knuffel(child)]
      pub off: bool,
      #[knuffel(child, unwrap(arguments))]
-     pub calibration_matrix: Option<Vec<f32>>,
-     #[knuffel(child, unwrap(argument))]
+@@ -392,6 +431,41 @@ pub struct Touch {
      pub map_to_output: Option<String>,
-+}
-+
+ }
+ 
 +const DEFAULT_TOUCH: Touch = Touch {
 +    name: None,
 +    off: false,
@@ -213,17 +214,15 @@ diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
 +        .or_else(|| self.0.iter().find(|t| t.name.is_none()))
 +        .unwrap_or(&DEFAULT_TOUCH)
 +    }
- }
- 
- #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
-@@ -706,6 +780,94 @@
-                 ),
-                 vertical: None,
-             },
-+        )
-+        "#);
-+    }
++}
 +
+ #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
+ pub struct FocusFollowsMouse {
+     #[knuffel(property)]
+@@ -830,6 +904,94 @@ mod tests {
+         "#);
+     }
+ 
 +    #[test]
 +    fn parse_tablets_name() {
 +        // Test no name and name provided
@@ -308,13 +307,18 @@ diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
 +                    ),
 +                },
 +            ],
-         )
-         "#);
-     }
++        )
++        "#);
++    }
++
+     #[test]
+     fn scroll_factor_h_v_factors() {
+         let sf = ScrollFactor {
 diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index fb316e5..94b5f18 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -1125,32 +1125,42 @@
+@@ -1606,32 +1606,42 @@ mod tests {
                      left_handed: true,
                      middle_emulation: true,
                  },
@@ -384,9 +388,10 @@ diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
                  warp_mouse_to_focus: Some(
                      WarpMouseToFocus {
 diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 34ed8a0..04ef00a 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -74,6 +74,11 @@
+@@ -80,6 +80,11 @@ use backend_ext::{NiriInputBackend as InputBackend, NiriInputDevice as _};
  
  pub const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(400);
  
@@ -398,7 +403,7 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
  #[derive(Debug, Clone, Copy, PartialEq)]
  pub struct TabletData {
      pub aspect_ratio: f64,
-@@ -222,7 +227,9 @@
+@@ -260,7 +265,9 @@ impl State {
  
          match event {
              InputEvent::DeviceAdded { device } => {
@@ -409,7 +414,7 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
  
                  if device.has_capability(input::DeviceCapability::TabletTool) {
                      match device.size() {
-@@ -320,14 +327,26 @@
+@@ -358,14 +365,26 @@ impl State {
      where
          I::Device: 'static,
      {
@@ -439,7 +444,7 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
          // But only if the keyboard focus is on the layout, so that it doesn't trigger on the lock
          // screen and such.
          let window_target = if map_to_focused_window && self.niri.keyboard_focus.is_layout() {
-@@ -781,7 +800,7 @@
+@@ -978,7 +997,7 @@ impl State {
              Action::ToggleTouchpad => {
                  self.niri.touchpad_disabled_by_toggle = !self.niri.touchpad_disabled_by_toggle;
                  let config = self.niri.config.borrow();
@@ -448,15 +453,12 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
                      if device.config_tap_finger_count() > 0 {
                          apply_libinput_settings(
                              &config.input,
-@@ -4349,11 +4368,23 @@
+@@ -4753,11 +4772,23 @@ impl State {
      fn compute_touch_location<I: InputBackend>(
          &self,
          evt: &impl AbsolutePositionEvent<I>,
 -    ) -> Option<Point<f64, Logical>> {
 -        self.compute_absolute_location(evt, self.niri.output_for_touch())
--    }
--
--    fn on_touch_down<I: InputBackend>(&mut self, evt: I::TouchDownEvent) {
 +    ) -> Option<Point<f64, Logical>>
 +    where
 +        I::Device: 'static,
@@ -468,8 +470,9 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
 +            evt,
 +            self.niri.output_for_touch(data.map(|d| d.name.as_str())),
 +        )
-+    }
-+
+     }
+ 
+-    fn on_touch_down<I: InputBackend>(&mut self, evt: I::TouchDownEvent) {
 +    fn on_touch_down<I: InputBackend>(&mut self, evt: I::TouchDownEvent)
 +    where
 +        I::Device: 'static,
@@ -477,7 +480,7 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
          let Some(handle) = self.niri.seat.get_touch() else {
              return;
          };
-@@ -4505,7 +4536,10 @@
+@@ -4911,7 +4942,10 @@ impl State {
              },
          )
      }
@@ -489,7 +492,7 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
          let Some(handle) = self.niri.seat.get_touch() else {
              return;
          };
-@@ -5211,7 +5245,7 @@
+@@ -5843,7 +5877,7 @@ pub fn apply_libinput_settings(
  
      let is_tablet = device.has_capability(input::DeviceCapability::TabletTool);
      if is_tablet {
@@ -498,7 +501,7 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
          let _ = device.config_send_events_set_mode(if c.off {
              input::SendEventsMode::DISABLED
          } else {
-@@ -5237,7 +5271,7 @@
+@@ -5869,7 +5903,7 @@ pub fn apply_libinput_settings(
  
      let is_touch = device.has_capability(input::DeviceCapability::Touch);
      if is_touch {
@@ -508,9 +511,10 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
              input::SendEventsMode::DISABLED
          } else {
 diff --git a/src/niri.rs b/src/niri.rs
+index 1412924..8711fa8 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -145,7 +145,7 @@
+@@ -149,7 +149,7 @@ use crate::input::scroll_tracker::ScrollTracker;
  use crate::input::{
      apply_libinput_settings, mods_with_finger_scroll_binds, mods_with_horizontal_wheel_binds,
      mods_with_mouse_binds, mods_with_tablet_stylus_binds, mods_with_vertical_wheel_binds,
@@ -519,7 +523,7 @@ diff --git a/src/niri.rs b/src/niri.rs
  };
  use crate::ipc::server::IpcServer;
  use crate::layer::mapped::LayerSurfaceRenderElement;
-@@ -288,7 +288,7 @@
+@@ -297,7 +297,7 @@ pub struct Niri {
      /// Runtime toggle for touchpad disabled state (combined with config.touchpad.off).
      pub touchpad_disabled_by_toggle: bool,
  
@@ -528,7 +532,7 @@ diff --git a/src/niri.rs b/src/niri.rs
      pub tablets: HashMap<input::Device, TabletData>,
      pub touch: HashSet<input::Device>,
  
-@@ -1644,7 +1644,7 @@
+@@ -1689,7 +1689,7 @@ impl State {
          let keyboards = self
              .niri
              .devices
@@ -537,7 +541,7 @@ diff --git a/src/niri.rs b/src/niri.rs
              .filter(|device| device.has_capability(input::DeviceCapability::Keyboard))
              .cloned();
  
-@@ -1751,8 +1751,8 @@
+@@ -1817,8 +1817,8 @@ impl State {
              || config.input.mouse != old_config.input.mouse
              || config.input.trackball != old_config.input.trackball
              || config.input.trackpoint != old_config.input.trackpoint
@@ -548,7 +552,7 @@ diff --git a/src/niri.rs b/src/niri.rs
          {
              libinput_config_changed = true;
          }
-@@ -1872,7 +1872,7 @@
+@@ -1943,7 +1943,7 @@ impl State {
  
          if libinput_config_changed {
              let config = self.niri.config.borrow();
@@ -557,8 +561,8 @@ diff --git a/src/niri.rs b/src/niri.rs
                  apply_libinput_settings(
                      &config.input,
                      &mut device,
-@@ -2769,7 +2769,7 @@
-             is_lid_closed: false,
+@@ -2932,7 +2932,7 @@ impl Niri {
+             ignore_power_key_until: None,
              touchpad_disabled_by_toggle: false,
  
 -            devices: HashSet::new(),
@@ -566,8 +570,8 @@ diff --git a/src/niri.rs b/src/niri.rs
              tablets: HashMap::new(),
              touch: HashSet::new(),
  
-@@ -3883,19 +3883,20 @@
-             .map(|(_, m)| m.window.clone())
+@@ -4126,19 +4126,20 @@ impl Niri {
+         Some((mapped, mon.map(|mon| mon.output())))
      }
  
 -    pub fn output_for_tablet(&self) -> Option<&Output> {

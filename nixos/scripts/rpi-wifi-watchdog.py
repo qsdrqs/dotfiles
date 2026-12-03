@@ -5,87 +5,112 @@ Copyright (C) 2026 qsdrqs
 Author: qsdrqs <qsdrqs@gmail.com>
 All Right Reserved
 
-Reload rtw88 after firmware errors or repeated client-side connectivity failures.
+Recover an rtw88 AP after terminal USB errors or client connectivity failures.
 Usage: rpi-wifi-watchdog.py <ap_interface> <probe_interface>
 '''
 
-import sys
-import subprocess
-import os
-import time
 import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
 from ipaddress import IPv4Interface
+from pathlib import Path
 
-last_reload_time = 0
-probe_failures = 0
 MIN_RELOAD_INTERVAL = 60  # seconds
 CHECK_INTERVAL = 30  # seconds
 PROBE_FAILURE_THRESHOLD = 3
 COMMAND_TIMEOUT = 5  # seconds
+RECONNECT_TIMEOUT = 90  # seconds, including AP startup and DHCP
+ASSOCIATION_CHECK_INTERVAL = 600  # seconds between probe-only challenges
+DRIVER_FAULT = (
+    r"^rtw88_8822bu .*: (USB TX ep 0x[[:xdigit:]]+ (recovery failed:|clear-halt failed:)"
+    r"|failed to get tx report)"
+)
+CHECK_ERRORS = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError)
+
 
 def log(msg):
     print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
 
-def run_cmd(cmd, description):
-    """Execute command and log failures."""
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        log(f"Warning: {description} failed (exit {result.returncode}): {result.stderr.strip()}")
-    return result
 
-def is_service_active(service):
-    """Check if systemd service is active."""
-    result = subprocess.run(
-        ["systemctl", "is-active", service],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True
-    )
-    return result.stdout.strip() == "active"
+def command(*argv, timeout=COMMAND_TIMEOUT):
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise OSError(f"{argv[0]} exit {result.returncode}: {(result.stderr or result.stdout).strip()}")
+    return result.stdout.strip()
 
-def reload_driver(interface):
-    global last_reload_time
-    now = time.time()
 
-    # Check cooldown period
-    if now - last_reload_time < MIN_RELOAD_INTERVAL:
-        log(f"Skipping reload (last reload was {int(now - last_reload_time)}s ago, minimum interval: {MIN_RELOAD_INTERVAL}s)")
-        return
+def journal_entry(*matches, pattern, since=None):
+    args = ["journalctl", "-q", "-b", "--no-pager", "-n", "1", "-o", "json",
+            "--output-fields=MESSAGE", "--grep", pattern, *matches]
+    if since is not None:
+        args.extend(["--since", f"@{int(since)}"])
+    result = subprocess.run(args, capture_output=True, text=True, timeout=15)
+    if result.returncode == 1 and not (result.stdout or result.stderr):
+        return None
+    if result.returncode or result.stderr:
+        raise OSError(f"journalctl exit {result.returncode}: {result.stderr.strip()}")
+    return json.loads(result.stdout) if result.stdout.strip() else None
 
-    last_reload_time = now
-    log(f"Triggering driver reload for {interface}...")
 
-    # 1. Stop hostapd to prevent it from occupying the device
-    if is_service_active("hostapd"):
-        run_cmd(["systemctl", "stop", "hostapd"], "Stop hostapd")
-    else:
-        log("hostapd is not running, skipping stop.")
+def ap_started():
+    return int(command("systemctl", "show", "hostapd", "-P", "ExecMainStartTimestampMonotonic"))
 
-    # 2. Unload driver modules (order matters: unload specific ones first, then core)
-    # rtw88_8822bu is the chip driver, rtw88_core is the core library
-    log("Unloading kernel modules...")
-    run_cmd(["modprobe", "-r", "rtw88_8822bu"], "Unload rtw88_8822bu")
-    run_cmd(["modprobe", "-r", "rtw88_usb"], "Unload rtw88_usb")
-    run_cmd(["modprobe", "-r", "rtw88_core"], "Unload rtw88_core")
 
-    time.sleep(2)
+def driver_fault(device, since=None):
+    if device is None:
+        return None
+    return journal_entry("-k", f"_KERNEL_DEVICE=+usb:{device.name}", pattern=DRIVER_FAULT, since=since)
 
-    # 3. Reload driver
-    log("Reloading kernel modules...")
-    run_cmd(["modprobe", "rtw88_8822bu"], "Load rtw88_8822bu")
 
-    time.sleep(3)
+def usb_interface(interface):
+    device = Path("/sys/class/net", interface, "device")
+    if (device / "driver").resolve().name == "rtw88_8822bu":
+        return device.resolve(strict=True)
+    return None
 
-    # 4. Restart hostapd
-    run_cmd(["systemctl", "start", "hostapd"], "Start hostapd")
-    log("Driver reload sequence completed.")
 
-def probe_failure(wifi_interface, probe_interface):
-    """Return a connectivity failure reason, or None on a successful probe.
+def reset_adapter(device):
+    if device is None:
+        raise OSError("No known USB port for the AP")
+    usb = device.parent
+    if ((usb / "idVendor").read_text().strip(), (usb / "idProduct").read_text().strip()) != ("0bda", "b812"):
+        raise OSError(f"Expected RTL8822BU at {usb.name}")
+    address = "/".join(f"{int((usb / key).read_text()):03}" for key in ("busnum", "devnum"))
+    log(f"Resetting RTL8822BU on port {usb.name}, USB address {address}")
+    response = command("usbreset", address, timeout=20)
+    # usbutils also exits zero when USBDEVFS_RESET fails.
+    if not response.endswith("... ok"):
+        raise OSError(response)
 
-    Command errors and unavailable probe interfaces raise instead of counting
-    as AP failures. The probe must already be configured to autoconnect.
-    """
+
+def video_queue_works(ap, probe):
+    # mac80211 priorities 256..263 explicitly select TID 0..7. TID 5
+    # exercises the RTL8822BU video OUT endpoint, unlike ordinary ARP.
+    protocol = 0x88B5  # Local experimental EtherType
+    dest = bytes.fromhex(Path("/sys/class/net", probe, "address").read_text().strip().replace(":", ""))
+    payload = os.urandom(80)
+    with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(protocol)) as rx, \
+            socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(protocol)) as tx:
+        rx.bind((probe, protocol))
+        tx.setsockopt(socket.SOL_SOCKET, socket.SO_PRIORITY, 256 + 5)
+        for _ in range(3):
+            tx.sendto(payload, (ap, protocol, 0, 0, dest))
+            deadline = time.monotonic() + 1
+            while (remaining := deadline - time.monotonic()) > 0:
+                rx.settimeout(remaining)
+                try:
+                    if rx.recv(2048) == payload:
+                        return True
+                except TimeoutError:
+                    break
+    return False
+
+
+def probe_interfaces(wifi_interface, probe_interface):
     result = subprocess.run(
         ["ip", "-j", "address", "show"],
         capture_output=True, text=True, check=True, timeout=COMMAND_TIMEOUT
@@ -99,9 +124,14 @@ def probe_failure(wifi_interface, probe_interface):
     probe = interfaces[probe_interface]
     if "UP" not in probe["flags"]:
         raise ValueError(f"Probe interface {probe_interface} is administratively down")
-    if wifi_interface not in interfaces:
+    return interfaces.get(wifi_interface), probe
+
+
+def probe_failure(wifi_interface, probe_interface):
+    """Return a connectivity failure; an unavailable probe raises instead."""
+    ap, probe = probe_interfaces(wifi_interface, probe_interface)
+    if ap is None:
         return f"AP interface {wifi_interface} is missing"
-    ap = interfaces[wifi_interface]
 
     result = subprocess.run(
         ["iw", "dev", probe_interface, "link"],
@@ -144,6 +174,8 @@ def probe_failure(wifi_interface, probe_interface):
     cmd = ["arping", "-D", "-q", "-I", probe_interface, "-c", "3", "-w", "3", str(target)]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
     if result.returncode == 1:
+        if not video_queue_works(wifi_interface, probe_interface):
+            return f"No video-priority frame received on {probe_interface} from {wifi_interface}"
         return None
     if result.returncode == 0:
         return f"No ARP reply from {target} through {probe_interface}"
@@ -151,58 +183,201 @@ def probe_failure(wifi_interface, probe_interface):
         result.returncode, cmd, output=result.stdout, stderr=result.stderr
     )
 
-def check_health(wifi_interface, probe_interface):
-    global probe_failures
-    # --- Detection Strategy 1: Check recent kernel logs for firmware crashes ---
-    # The lookback overlaps the 30-second polling interval.
-    try:
-        cmd = [
-            "journalctl",
-            "--no-pager",
-            "-q",
-            "-k",
-            "--since", "40 seconds ago",
-            "--grep", "failed to get tx report"
-        ]
-        result = subprocess.run(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, timeout=COMMAND_TIMEOUT
-        )
-        stdout = result.stdout.strip()
-        stderr = result.stderr.strip()
 
-        # journalctl returns exit 0 when matching entries are found; when no matches are
-        # found it typically returns 1 (and without -q prints "-- No entries --").
-        if result.returncode == 0 and stdout:
-            log(f"Detected firmware crash log: {stdout.splitlines()[0]}...")
-            probe_failures = 0
-            reload_driver(wifi_interface)
-            return # Already fixed once, skip subsequent checks, wait for next round
-        if (result.returncode not in (0, 1) or stderr) and (stderr or stdout):
-            log(f"Warning: journalctl returned {result.returncode}: {(stderr or stdout).splitlines()[0]}")
-
-    except Exception as e:
-        log(f"Error checking logs: {e}")
-
-    # --- Detection Strategy 2: Check the AP through a dedicated Wi-Fi client ---
-    try:
-        failure = probe_failure(wifi_interface, probe_interface)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
-        probe_failures = 0
-        log(f"Error checking client probe: {getattr(e, 'stderr', None) or e}")
-        return
-
+def client_issue(ap, probe, failures):
+    failure = probe_failure(ap, probe)
     if failure is None:
-        if probe_failures:
-            log(f"Client probe {probe_interface} recovered.")
-        probe_failures = 0
-        return
+        if failures:
+            log(f"Client probe {probe} recovered.")
+        return None, 0
+    failures += 1
+    log(f"Client probe failed ({failures}/{PROBE_FAILURE_THRESHOLD}): {failure}")
+    return (failure if failures >= PROBE_FAILURE_THRESHOLD else None), failures
 
-    probe_failures += 1
-    log(f"Client probe failed ({probe_failures}/{PROBE_FAILURE_THRESHOLD}): {failure}")
-    if probe_failures >= PROBE_FAILURE_THRESHOLD:
-        probe_failures = 0
-        reload_driver(wifi_interface)
+
+def mono_us():
+    return time.monotonic_ns() // 1000
+
+
+def fresh_handshake(ap, probe, after):
+    mac = Path("/sys/class/net", probe, "address").read_text().strip()
+    handshake = journal_entry("-u", "hostapd", pattern=(
+        f"^{re.escape(ap)}: EAPOL-4WAY-HS-COMPLETED {re.escape(mac)}$"
+    ))
+    return handshake is not None and int(handshake["__MONOTONIC_TIMESTAMP"]) >= after
+
+
+def reassociate_probe(probe):
+    service = "fi.w1.wpa_supplicant1"
+    reply = command("busctl", "--json=short", "call", service, "/fi/w1/wpa_supplicant1",
+                    service, "GetInterface", "s", probe)
+    obj = json.loads(reply)["data"][0]
+    command("busctl", "call", service, obj, f"{service}.Interface", "Reassociate")
+    log(f"Requested a fresh association on probe {probe}.")
+
+
+def verify_recovery(ap, probe, device, after):
+    deadline = time.monotonic() + RECONNECT_TIMEOUT
+    requested = False
+    failure = "No verification result"
+    observable = False
+    while time.monotonic() < deadline:
+        try:
+            cutoff = max(ap_started(), after)
+            fault = driver_fault(device)
+            if fault and int(fault["__MONOTONIC_TIMESTAMP"]) >= cutoff:
+                log(f"Fault during recovery: {fault['MESSAGE']}")
+                return False
+            if fresh_handshake(ap, probe, cutoff):
+                failure = probe_failure(ap, probe)
+                if failure is None:
+                    log(f"Verified fresh WPA handshake, ARP and video-priority delivery through {probe} on {ap}.")
+                    return True
+            else:
+                failure = f"No fresh WPA handshake from {probe}"
+                probe_interfaces(ap, probe)
+                if not requested:
+                    enabled = journal_entry("-u", "hostapd", pattern=f"^{re.escape(ap)}: AP-ENABLED$")
+                    if enabled and int(enabled["__MONOTONIC_TIMESTAMP"]) >= cutoff:
+                        reassociate_probe(probe)
+                        requested = True
+            observable = True
+        except CHECK_ERRORS as error:
+            failure = str(error)
+            observable = False
+        time.sleep(3)
+    log(f"Client verification timed out: {failure}")
+    return False if observable else None
+
+
+def capture_incident(ap, probe, device):
+    commands = [
+        ("ip", "-br", "link", "show", "dev", ap),
+        ("iw", "dev", probe, "link"),
+        ("journalctl", "-q", "-b", "-u", "hostapd", "-n", "8", "--no-pager",
+         "--grep", "did not acknowledge authentication response|EAPOL-4WAY-HS-COMPLETED|AP-DISABLED"),
+    ]
+    if device:
+        commands.append(("journalctl", "-q", "-b", "-k", f"_KERNEL_DEVICE=+usb:{device.name}",
+                         "-n", "10", "--no-pager", "--grep", "USB TX ep|failed to get tx report"))
+    for args in commands:
+        try:
+            log(command(*args) or "No matching entries")
+        except CHECK_ERRORS as error:
+            log(f"Could not capture {args[0]}: {error}")
+
+
+def recover(ap, probe, device, reset_marker):
+    capture_incident(ap, probe, device)
+    after = mono_us()
+    try:
+        if device is None:
+            command("modprobe", "rtw88_8822bu", timeout=20)
+        log(f"Restarting hostapd on {ap}")
+        command("systemctl", "restart", "--no-block", "hostapd")
+        if verify_recovery(ap, probe, device, after) is not False:
+            return
+    except CHECK_ERRORS as error:
+        log(f"AP restart failed: {error}")
+
+    # /run survives service restarts but not reboots. Mark the attempt before
+    # touching USB; a missing probe must not put the radio in a reset loop.
+    after = mono_us()
+    temp = reset_marker.with_suffix(".tmp")
+    temp.write_text(str(after))
+    temp.replace(reset_marker)
+    try:
+        device = usb_interface(ap) or device
+        command("systemctl", "stop", "hostapd", timeout=30)
+        reset_adapter(device)
+    except CHECK_ERRORS as error:
+        log(f"USB recovery failed: {error}")
+    finally:
+        command("systemctl", "start", "--no-block", "hostapd")
+
+    if verify_recovery(ap, probe, device, after):
+        reset_marker.unlink()
+    else:
+        log("Recovery unverified; leaving hostapd started and suppressing further resets until a verified reconnection.")
+
+
+def monitor(ap, probe):
+    reset_marker = Path(f"/run/wifi-watchdog-{ap}.reset")
+    if reset_marker.exists():
+        # A previous invocation may have stopped between USB reset and AP start.
+        command("systemctl", "start", "--no-block", "hostapd")
+    device = None
+    failures = 0
+    next_recovery = 0
+    next_challenge = 0
+    pending = None
+    since = None
+    while True:
+        tick = time.monotonic()
+        try:
+            current = usb_interface(ap)
+            if current is not None and current != device:
+                device = current
+                since = pending = None
+            # Replay this boot on startup and keep faults across cooldowns.
+            before_query = time.time()
+            if since is not None and since > before_query:
+                since = None
+            auth_since = since if since is not None else before_query - CHECK_INTERVAL
+            try:
+                latest = driver_fault(device, since)
+                if device is not None:
+                    since = before_query - 1
+                if latest:
+                    pending = latest
+            except CHECK_ERRORS as error:
+                log(f"Error checking kernel journal: {error}")
+            started = ap_started()
+            reason = None
+            if pending and int(pending["__MONOTONIC_TIMESTAMP"]) < started:
+                # A service restart alone does not prove new clients can join.
+                if not reset_marker.exists():
+                    verified = verify_recovery(ap, probe, device, started)
+                    if verified is None:
+                        raise OSError("Cannot verify the previous AP restart; retaining the fault")
+                    if verified is False:
+                        reason = "Client could not reconnect after the previous AP restart"
+                if not reason:
+                    pending = None
+
+            if reset_marker.exists():
+                after = int(reset_marker.read_text())
+                if pending:
+                    after = max(after, int(pending["__MONOTONIC_TIMESTAMP"]))
+                if fresh_handshake(ap, probe, max(after, started)) and probe_failure(ap, probe) is None:
+                    reset_marker.unlink()
+                    pending = None
+                    failures = 0
+                    log(f"Verified reconnection through {probe}; recovery rearmed.")
+            elif pending:
+                reason = reason or pending["MESSAGE"]
+            else:
+                reason, failures = client_issue(ap, probe, failures)
+                if not failures and tick >= next_challenge:
+                    missed = journal_entry("-u", "hostapd", since=auth_since, pattern=(
+                        f"^{re.escape(ap)}: STA .* did not acknowledge authentication response$"
+                    ))
+                    if missed and int(missed["__MONOTONIC_TIMESTAMP"]) >= started:
+                        next_challenge = tick + ASSOCIATION_CHECK_INTERVAL
+                        log(f"Checking new associations after: {missed['MESSAGE']}")
+                        after = mono_us()
+                        reassociate_probe(probe)
+                        if verify_recovery(ap, probe, device, after) is False:
+                            reason = f"{probe} could not reconnect after an unacknowledged authentication"
+            if reason and tick >= next_recovery and not reset_marker.exists():
+                log(f"AP recovery triggered: {reason}")
+                recover(ap, probe, device, reset_marker)
+                failures = 0
+                next_recovery = time.monotonic() + MIN_RELOAD_INTERVAL
+        except CHECK_ERRORS as error:
+            failures = 0
+            log(f"Error checking AP: {error}")
+        time.sleep(max(0, CHECK_INTERVAL - (time.monotonic() - tick)))
 
 def main():
     # check root
@@ -217,13 +392,8 @@ def main():
         sys.exit("AP and probe interfaces must be different")
 
     log(f"Starting WiFi Watchdog for {wifi_interface}...")
-    log("Monitoring for 'failed to get tx report' errors...")
-    log(f"Probing AP connectivity through {probe_interface}; reload after {PROBE_FAILURE_THRESHOLD} failed checks.")
-
-    while True:
-        started = time.monotonic()
-        check_health(wifi_interface, probe_interface)
-        time.sleep(max(0, CHECK_INTERVAL - (time.monotonic() - started)))
+    log(f"Monitoring driver faults and connectivity through {probe_interface}.")
+    monitor(wifi_interface, probe_interface)
 
 if __name__ == '__main__':
     main()
