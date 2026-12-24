@@ -76,11 +76,14 @@ one depends on the previous result, especially on the same page.
 3. Pass the page ID explicitly to page-scoped commands. For example:
    `"$CDT" click <pageId> <uid>`. Inspect command help for exceptions such
    as `evaluate_script`, which takes `--pageId`.
-4. When Surfingkeys is installed or active, before keyboard or mouse input press
-   `Alt+s` and check a fresh snapshot for
-   `Surfingkeys turned OFF for <origin>`. If it reports ON, toggle again. If the
-   notification is absent, establish the extension state before entering data.
-   Skip this step for a fresh profile without Surfingkeys.
+4. The wrapper rejects input commands (`click`, `click_at`, `drag`, `fill`,
+   `hover`, `press_key`, `type_text`, `upload_file`) while Surfingkeys is
+   enabled for the page's origin, reading the state from the extension's
+   service worker. When rejected, run `"$CDT" disable_surfingkeys <pageId>`,
+   which presses `Alt+s` only if the origin is enabled and then confirms it is
+   disabled, and retry the command. Do not press `Alt+s` with `press_key`; the
+   wrapper rejects it. For a browser without Surfingkeys, such as a fresh
+   launched profile, set `CDT_SURFINGKEYS_GUARD=off`.
 5. Inspect the result before the next dependent action. Refresh snapshots after
    navigation or substantial page changes.
 

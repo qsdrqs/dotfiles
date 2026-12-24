@@ -1,5 +1,15 @@
 #!/usr/bin/env bash
 set -e
 
+script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+
+if [ "$1" = "disable_surfingkeys" ]; then
+    shift
+    exec python3 "${script_dir}/surfingkeys.py" disable "$@"
+fi
+if [ "${CDT_SURFINGKEYS_GUARD:-on}" != "off" ]; then
+    python3 "${script_dir}/surfingkeys.py" check "$@"
+fi
+
 exec timeout --kill-after=5s "${CDT_TIMEOUT:-30s}" \
     npx --yes --package="chrome-devtools-mcp@${CDT_VERSION:-latest}" chrome-devtools "$@"

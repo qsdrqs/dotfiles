@@ -161,6 +161,8 @@ in
 
   home.sessionVariables = {
     CREDENTIALS_FILE = "${config.home.homeDirectory}/.git-credentials";
+    # Store agy (Antigravity CLI) OAuth tokens in its file store instead of the Secret Service keyring.
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "true";
     NIX_CONFIG = ''
       $(
         github_token=$(${pkgs.coreutils}/bin/cat ${config.home.homeDirectory}/.git-credentials 2>/dev/null | ${pkgs.gnugrep}/bin/grep github.com | ${pkgs.gawk}/bin/awk -F'[:@]' '{print $3}')
@@ -187,11 +189,13 @@ in
   home.activation = {
     windowsFonts = ''
       mkdir -p ~/.local/share/fonts
-      if [ ! -L ~/.local/share/fonts/Windows ]; then
+      if [ ! -L ~/.local/share/fonts/Windows ] && [ ! -e ~/.local/share/fonts/Windows ]; then
         if [ -d /mnt/c/Windows/Fonts ]; then
           ln -s /mnt/c/Windows/Fonts/ ~/.local/share/fonts/Windows
         elif [ -d /mnt/Windows/Fonts ]; then
-          ln -s /mnt/Windows/Fonts/ ~/.local/share/fonts/Windows
+          # Dual-boot hosts get a copy: a link would keep the Windows volume
+          # busy for as long as any program has a font open.
+          cp -r --no-preserve=mode /mnt/Windows/Fonts ~/.local/share/fonts/Windows
         fi
       fi
     '';
@@ -226,6 +230,7 @@ in
           "AGENTS.md"
           "cli.json"
           "commands"
+          "plugins"
         ];
         localSkillsDir = "${homeDir}/dotfiles/opencode/skills";
         systemSkills = [

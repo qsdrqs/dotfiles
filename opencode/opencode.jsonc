@@ -2,7 +2,7 @@
   "plugins": [
     "opencode-claude-auth@latest",
     "@slkiser/opencode-quota@latest",
-    "@anthonyhaussman/opencode-agy-auth@1.5.20-test.5"
+    "@anthonyhaussman/opencode-agy-auth"
     // "opencode-claude-auth",
     // "opencode-gemini-auth@latest",
     // "oh-my-opencode-slim",
@@ -81,15 +81,50 @@
     "claude-agent": {
       "settings": {
         "apiKey": ""
+      },
+      "models": {
+        "opus": {
+          "limit": { "context": 512000 }
+        },
+        "fable": {
+          "limit": { "context": 512000 }
+        },
+        "sonnet": {
+          "limit": { "context": 512000 }
+        },
+        "haiku": {
+          "limit": { "context": 512000 }
+        },
+        "claude-mythos-5-2": {
+          "limit": { "context": 512000 }
+        }
       }
     },
     // models.dev does not publish Claude Mythos under the anthropic catalog;
     // limits and effort levels mirror the Claude Code model catalog.
     "anthropic": {
       "models": {
+        "claude-fable-5-2": {
+          "limit": { "context": 512000 }
+        },
+        "claude-fable-5-2-fast": {
+          "limit": { "context": 512000 }
+        },
+        "claude-haiku-5-5": {
+          "limit": { "context": 512000 }
+        },
+        "claude-sonnet-5-5": {
+          "limit": { "context": 512000 }
+        },
+        "claude-opus-5-5": {
+          "limit": { "context": 512000 }
+        },
+        "claude-opus-5-5-fast": {
+          "limit": { "context": 512000 }
+        },
         "claude-mythos-5-2": {
           "name": "Claude Mythos 5.2",
-          "limit": { "context": 1000000, "output": 128000 },
+          "limit": { "context": 512000, "output": 128000 },
           "capabilities": {
             "tools": true,
             "input": ["text", "image", "pdf"],
@@ -108,47 +143,55 @@
     // separate catalog entries and must be overridden explicitly.
     "openai": {
       "models": {
-        "gpt-6.2-astra": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 }
+        "gpt-6.3-astra": {
+          "limit": { "context": 512000, "input": 872000, "output": 128000 }
         },
-        "gpt-6.2-astra-fast": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 }
+        "gpt-6.3-astra-fast": {
+          "limit": { "context": 512000, "input": 872000, "output": 128000 }
         },
         "gpt-6.2-sol": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 }
+          "limit": { "context": 512000, "input": 872000, "output": 128000 }
         },
         "gpt-6.2-sol-fast": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 }
+          "limit": { "context": 512000, "input": 872000, "output": 128000 }
         },
         "gpt-6-astra": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 },
+          "limit": { "context": 512000, "input": 872000, "output": 128000 },
           "body": {
             "access_programs": { "cyber": "daybreak_blue" }
           }
         },
         "gpt-6-sol": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 },
+          "limit": { "context": 512000, "input": 872000, "output": 128000 },
           "body": {
             "access_programs": { "cyber": "daybreak_blue" }
           }
         },
         "gpt-6-sol-fast": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 }
+          "limit": { "context": 512000, "input": 872000, "output": 128000 }
+        },
+        "gpt-6.1-sol": {
+          "body": {
+            "access_programs": { "cyber": "daybreak_blue" }
+          }
         },
         "gpt-5.6-sol": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 },
+          "limit": { "context": 512000, "input": 872000, "output": 128000 },
           "body": {
             "access_programs": { "cyber": "daybreak_blue" }
           }
         },
         "gpt-5.6-sol-fast": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 }
+          "limit": { "context": 512000, "input": 872000, "output": 128000 }
         },
         "gpt-6-luna": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 }
+          "limit": { "context": 512000, "input": 872000, "output": 128000 },
+          "body": {
+            "access_programs": { "cyber": "daybreak_blue" }
+          }
         },
         "gpt-6-luna-fast": {
-          "limit": { "context": 1050000, "input": 872000, "output": 128000 }
+          "limit": { "context": 512000, "input": 872000, "output": 128000 }
         }
       }
     },
@@ -501,9 +544,9 @@
         "apiKey": "{env:ABLITERATION_API_KEY}"
       },
       "models": {
-        // models.dev does not list Large Flash yet.
-        "abliterated-model-large-flash": {
-          "name": "Abliterated Large Flash",
+        // models.dev does not list Large Flash v2 yet.
+        "abliterated-model-large-flash-v2": {
+          "name": "Abliterated Large Flash v2",
           "limit": {
             "context": 1048576,
             "output": 262144
@@ -540,7 +583,7 @@
         }
       }
     },
-    // Local Strata server (~/Strata, `nix develop -c ./run-iq3_xxs.sh`).
+    // Local Strata server (~/Strata/strata-server.sh start).
     // Thinking defaults to xhigh effort; the official variant turns off the refusal-direction projection.
     "strata": {
       "name": "Strata (local)",
@@ -605,6 +648,63 @@
           ]
         }
       }
+    },
+    // Local Glimmer server, a llama.cpp fork (~/Glimmer-3090/glimmer-server.sh start); it shares the GPU with the server above, so run one at a time.
+    // Always thinks; the default effort is xhigh.
+    "glimmer-3090": {
+      "name": "Glimmer-3090 (local)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8081/v1",
+        "apiKey": "local"
+      },
+      "models": {
+        "muse-glimmer-1.5-30b": {
+          "name": "Muse Glimmer 1.5 30B CHiPS UD-Q4_K_XL (local)",
+          "limit": {
+            "context": 262144,
+            "input": 245752,
+            "output": 32768
+          },
+          "capabilities": {
+            "tools": true,
+            "input": ["text", "image"],
+            "output": ["text"],
+            "reasoning": {
+              "supported": true
+            }
+          },
+          "compatibility": {
+            "reasoningField": "reasoning_content"
+          },
+          "variants": [
+            {
+              "id": "low",
+              "body": {
+                "reasoning_effort": "low"
+              }
+            },
+            {
+              "id": "medium",
+              "body": {
+                "reasoning_effort": "medium"
+              }
+            },
+            {
+              "id": "high",
+              "body": {
+                "reasoning_effort": "high"
+              }
+            },
+            {
+              "id": "xhigh",
+              "body": {
+                "reasoning_effort": "xhigh"
+              }
+            }
+          ]
+        }
+      }
     }
   },
   "lsp": true,
@@ -619,6 +719,8 @@
     // Detected opencode-go authentication; opencode-quota added this global provider declaration.
     "opencode-go": {},
     // Detected opencode authentication; opencode-quota added this global provider declaration.
-    "opencode": {}
+    "opencode": {},
+    // Detected google-agy-acp authentication; opencode-quota added this global provider declaration.
+    "google-agy-acp": {}
   }
 }

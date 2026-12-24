@@ -1,0 +1,2981 @@
+diff --git a/glfw/egl_context.c b/glfw/egl_context.c
+index e939bdd..0b76038 100644
+--- a/glfw/egl_context.c
++++ b/glfw/egl_context.c
+@@ -192,8 +192,8 @@ getProcAddressEGL(const char *procname) {
+     return eglGetProcAddress(procname);
+ }
+ 
+-static void
+-destroyContextEGL(_GLFWwindow *window) {
++void
++_glfwDestroyContextEGL(_GLFWwindow *window) {
+ #if defined(_GLFW_X11)
+     // NOTE: Do not unload libGL.so.1 while the X11 display is still open,
+     //       as it will make XCloseDisplay segfault
+@@ -217,17 +217,19 @@ destroyContextEGL(_GLFWwindow *window) {
+     }
+ }
+ 
++static void
++destroyContextEGL(_GLFWwindow *window) {
++    _glfwDestroyContextEGL(window);
++}
++
+ 
+ //////////////////////////////////////////////////////////////////////////
+ //////                       GLFW internal API                      //////
+ //////////////////////////////////////////////////////////////////////////
+ 
+-// Initialize EGL
+-//
+ bool
+-_glfwInitEGL(void) {
++_glfwLoadEGLLibrary(void) {
+     int i;
+-    EGLint *attribs = NULL;
+     const char *extensions;
+     const char *sonames[] = {
+ #if defined(_GLFW_EGL_LIBRARY)
+@@ -276,6 +278,7 @@ _glfwInitEGL(void) {
+     glfw_dlsym(_glfw.egl.QueryString, _glfw.egl.handle, "eglQueryString");
+     glfw_dlsym(_glfw.egl.QuerySurface, _glfw.egl.handle, "eglQuerySurface");
+     glfw_dlsym(_glfw.egl.GetProcAddress, _glfw.egl.handle, "eglGetProcAddress");
++    glfw_dlsym(_glfw.egl.ReleaseThread, _glfw.egl.handle, "eglReleaseThread");
+ 
+     if (!_glfw.egl.GetConfigAttrib || !_glfw.egl.GetConfigs || !_glfw.egl.ChooseConfig || !_glfw.egl.GetDisplay || !_glfw.egl.GetError ||
+         !_glfw.egl.Initialize || !_glfw.egl.Terminate || !_glfw.egl.BindAPI || !_glfw.egl.CreateContext || !_glfw.egl.DestroySurface ||
+@@ -305,23 +308,11 @@ _glfwInitEGL(void) {
+         _glfw.egl.GetPlatformDisplayEXT = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+         _glfw.egl.CreatePlatformWindowSurfaceEXT = (PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC)eglGetProcAddress("eglCreatePlatformWindowSurfaceEXT");
+     }
++    return true;
++}
+ 
+-    _glfw.egl.platform = _glfwPlatformGetEGLPlatform(&attribs);
+-    _glfw.egl.display = EGL_NO_DISPLAY;
+-    if (_glfw.egl.platform) { _glfw.egl.display = eglGetPlatformDisplayEXT(_glfw.egl.platform, _glfwPlatformGetEGLNativeDisplay(), attribs); }
+-    free(attribs);
+-
+-    if (_glfw.egl.display == EGL_NO_DISPLAY) _glfw.egl.display = eglGetDisplay(_glfwPlatformGetEGLNativeDisplay());
+-
+-
+-    EGLint egl_err;
+-    if (_glfw.egl.display == EGL_NO_DISPLAY && (egl_err = eglGetError()) != EGL_SUCCESS) {
+-        _glfwInputError(GLFW_API_UNAVAILABLE, "EGL: Failed to get EGL display: %s", getEGLErrorString(egl_err));
+-
+-        _glfwTerminateEGL();
+-        return false;
+-    }
+-
++static bool
++finalize_egl_display_init(void) {
+     if (!eglInitialize(_glfw.egl.display, &_glfw.egl.major, &_glfw.egl.minor)) {
+         _glfwInputError(
+             GLFW_API_UNAVAILABLE,
+@@ -330,7 +321,7 @@ _glfwInitEGL(void) {
+             _glfw.egl.display != EGL_NO_DISPLAY,
+             _glfw.egl.platform != 0);
+ 
+-        _glfwTerminateEGL();
++        _glfw.egl.display = EGL_NO_DISPLAY;
+         return false;
+     }
+ 
+@@ -344,14 +335,74 @@ _glfwInitEGL(void) {
+     return true;
+ }
+ 
+-// Terminate EGL
+-//
++bool
++_glfwInitExistingEGLDisplay(EGLDisplay display, EGLenum platform) {
++    if (!_glfwLoadEGLLibrary()) return false;
++    if (display == EGL_NO_DISPLAY) return false;
++    _glfw.egl.platform = platform;
++    _glfw.egl.display = display;
++    return finalize_egl_display_init();
++}
++
++bool
++_glfwInitEGLDisplay(EGLenum platform, void *native_display, const EGLint *attribs) {
++    if (!_glfwLoadEGLLibrary()) return false;
++    _glfw.egl.platform = platform;
++    _glfw.egl.display = EGL_NO_DISPLAY;
++    if (platform && _glfw.egl.GetPlatformDisplayEXT) {
++        _glfw.egl.display = eglGetPlatformDisplayEXT(platform, native_display, attribs);
++    }
++    if (_glfw.egl.display == EGL_NO_DISPLAY && !platform) {
++        _glfw.egl.display = eglGetDisplay(native_display);
++    }
++
++    EGLint egl_err;
++    if (_glfw.egl.display == EGL_NO_DISPLAY) {
++        egl_err = eglGetError();
++        if (egl_err != EGL_SUCCESS) {
++            _glfwInputError(GLFW_API_UNAVAILABLE, "EGL: Failed to get EGL display: %s", getEGLErrorString(egl_err));
++        }
++        return false;
++    }
++
++    return finalize_egl_display_init();
++}
++
+ void
+-_glfwTerminateEGL(void) {
++_glfwTerminateEGLDisplay(void) {
+     if (_glfw.egl.display) {
++        eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+         eglTerminate(_glfw.egl.display);
+         _glfw.egl.display = EGL_NO_DISPLAY;
+     }
++    if (_glfw.egl.ReleaseThread) {
++        _glfw.egl.ReleaseThread();
++    }
++}
++
++// Initialize EGL
++//
++bool
++_glfwInitEGL(void) {
++    EGLint *attribs = NULL;
++    if (_glfw.egl.handle && _glfw.egl.display) return true;
++    if (!_glfwLoadEGLLibrary()) return false;
++
++    EGLenum platform = _glfwPlatformGetEGLPlatform(&attribs);
++    bool ok = _glfwInitEGLDisplay(platform, _glfwPlatformGetEGLNativeDisplay(), attribs);
++    free(attribs);
++    if (!ok) {
++        _glfwTerminateEGL();
++        return false;
++    }
++    return true;
++}
++
++// Terminate EGL
++//
++void
++_glfwTerminateEGL(void) {
++    _glfwTerminateEGLDisplay();
+ 
+     if (_glfw.egl.handle) {
+         _glfw_dlclose(_glfw.egl.handle);
+@@ -369,7 +420,7 @@ _glfwTerminateEGL(void) {
+ // Create the OpenGL or OpenGL ES context
+ //
+ bool
+-_glfwCreateContextEGL(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, const _GLFWfbconfig *fbconfig) {
++_glfwCreateContextEGLForWindow(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, const _GLFWfbconfig *fbconfig, bool create_surface) {
+     EGLint attribs[40];
+     EGLConfig config;
+     EGLContext share = NULL;
+@@ -455,41 +506,47 @@ _glfwCreateContextEGL(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, cons
+         return false;
+     }
+ 
+-    // Set up attributes for surface creation
+-    index = 0;
+-
+-    if (fbconfig->sRGB) {
+-        if (_glfw.egl.KHR_gl_colorspace) setAttrib(EGL_GL_COLORSPACE_KHR, EGL_GL_COLORSPACE_SRGB_KHR);
+-    }
+-    // Disabled because it prevents transparency from working on NVIDIA drivers under Wayland
+-    // https://github.com/kovidgoyal/kitty/issues/5479
+-    // We anyway dont use the alpha bits for anything.
+-    /* if (_glfw.egl.EXT_present_opaque) */
+-    /*     setAttrib(EGL_PRESENT_OPAQUE_EXT, !fbconfig->transparent); */
++    if (create_surface) {
++        // Set up attributes for surface creation
++        index = 0;
+ 
+-    setAttrib(EGL_NONE, EGL_NONE);
++        if (fbconfig->sRGB) {
++            if (_glfw.egl.KHR_gl_colorspace) setAttrib(EGL_GL_COLORSPACE_KHR, EGL_GL_COLORSPACE_SRGB_KHR);
++        }
++        // Disabled because it prevents transparency from working on NVIDIA drivers under Wayland
++        // https://github.com/kovidgoyal/kitty/issues/5479
++        // We anyway dont use the alpha bits for anything.
++        /* if (_glfw.egl.EXT_present_opaque) */
++        /*     setAttrib(EGL_PRESENT_OPAQUE_EXT, !fbconfig->transparent); */
++
++        setAttrib(EGL_NONE, EGL_NONE);
++
++        native = _glfwPlatformGetEGLNativeWindow(window);
++        // HACK: ANGLE does not implement eglCreatePlatformWindowSurfaceEXT
++        //       despite reporting EGL_EXT_platform_base
++        if (_glfw.egl.platform && _glfw.egl.platform != EGL_PLATFORM_ANGLE_ANGLE) {
++            window->context.egl.surface = eglCreatePlatformWindowSurfaceEXT(_glfw.egl.display, config, native, attribs);
++        } else {
++            window->context.egl.surface = eglCreateWindowSurface(_glfw.egl.display, config, native, attribs);
++        }
+ 
+-    native = _glfwPlatformGetEGLNativeWindow(window);
+-    // HACK: ANGLE does not implement eglCreatePlatformWindowSurfaceEXT
+-    //       despite reporting EGL_EXT_platform_base
+-    if (_glfw.egl.platform && _glfw.egl.platform != EGL_PLATFORM_ANGLE_ANGLE) {
+-        window->context.egl.surface = eglCreatePlatformWindowSurfaceEXT(_glfw.egl.display, config, native, attribs);
++        if (window->context.egl.surface == EGL_NO_SURFACE) {
++            _glfwInputError(GLFW_PLATFORM_ERROR, "EGL: Failed to create window surface: %s", getEGLErrorString(eglGetError()));
++            return false;
++        }
+     } else {
+-        window->context.egl.surface = eglCreateWindowSurface(_glfw.egl.display, config, native, attribs);
+-    }
+-
+-    if (window->context.egl.surface == EGL_NO_SURFACE) {
+-        _glfwInputError(GLFW_PLATFORM_ERROR, "EGL: Failed to create window surface: %s", getEGLErrorString(eglGetError()));
+-        return false;
++        window->context.egl.surface = EGL_NO_SURFACE;
+     }
+ 
+     window->context.egl.config = config;
+ 
+-    EGLint a = EGL_MIN_SWAP_INTERVAL;
+-    if (!eglGetConfigAttrib(_glfw.egl.display, config, a, &a)) {
+-        _glfwInputError(GLFW_VERSION_UNAVAILABLE, "EGL: could not check for non-blocking buffer swap with error: %s", getEGLErrorString(eglGetError()));
+-    } else {
+-        if (a > 0) { _glfwInputError(GLFW_VERSION_UNAVAILABLE, "EGL: non-blocking swap buffers not available, minimum swap interval is: %d", a); }
++    if (create_surface) {
++        EGLint a = EGL_MIN_SWAP_INTERVAL;
++        if (!eglGetConfigAttrib(_glfw.egl.display, config, a, &a)) {
++            _glfwInputError(GLFW_VERSION_UNAVAILABLE, "EGL: could not check for non-blocking buffer swap with error: %s", getEGLErrorString(eglGetError()));
++        } else {
++            if (a > 0) { _glfwInputError(GLFW_VERSION_UNAVAILABLE, "EGL: non-blocking swap buffers not available, minimum swap interval is: %d", a); }
++        }
+     }
+ 
+     // Load the appropriate client library
+@@ -563,6 +620,11 @@ _glfwCreateContextEGL(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, cons
+     return true;
+ }
+ 
++bool
++_glfwCreateContextEGL(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, const _GLFWfbconfig *fbconfig) {
++    return _glfwCreateContextEGLForWindow(window, ctxconfig, fbconfig, true);
++}
++
+ #undef setAttrib
+ 
+ // Returns the Visual and depth of the chosen EGLConfig
+diff --git a/glfw/egl_context.h b/glfw/egl_context.h
+index 3ab6207..3566c74 100644
+--- a/glfw/egl_context.h
++++ b/glfw/egl_context.h
+@@ -134,6 +134,7 @@ typedef EGLBoolean(EGLAPIENTRY *PFN_eglSwapInterval)(EGLDisplay, EGLint);
+ typedef const char *(EGLAPIENTRY *PFN_eglQueryString)(EGLDisplay, EGLint);
+ typedef const char *(EGLAPIENTRY *PFN_eglQuerySurface)(EGLDisplay, EGLSurface, EGLint, EGLint *);
+ typedef GLFWglproc(EGLAPIENTRY *PFN_eglGetProcAddress)(const char *);
++typedef EGLBoolean(EGLAPIENTRY *PFN_eglReleaseThread)(void);
+ #define eglGetConfigAttrib _glfw.egl.GetConfigAttrib
+ #define eglGetConfigs _glfw.egl.GetConfigs
+ #define eglChooseConfig _glfw.egl.ChooseConfig
+@@ -213,6 +214,7 @@ typedef struct _GLFWlibraryEGL {
+     PFN_eglQueryString QueryString;
+     PFN_eglQuerySurface QuerySurface;
+     PFN_eglGetProcAddress GetProcAddress;
++    PFN_eglReleaseThread ReleaseThread;
+ 
+     PFNEGLGETPLATFORMDISPLAYEXTPROC GetPlatformDisplayEXT;
+     PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC CreatePlatformWindowSurfaceEXT;
+@@ -220,9 +222,15 @@ typedef struct _GLFWlibraryEGL {
+ } _GLFWlibraryEGL;
+ 
+ 
++bool _glfwLoadEGLLibrary(void);
++bool _glfwInitEGLDisplay(EGLenum platform, void *native_display, const EGLint *attribs);
++bool _glfwInitExistingEGLDisplay(EGLDisplay display, EGLenum platform);
++void _glfwTerminateEGLDisplay(void);
+ bool _glfwInitEGL(void);
+ void _glfwTerminateEGL(void);
++bool _glfwCreateContextEGLForWindow(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, const _GLFWfbconfig *fbconfig, bool create_surface);
+ bool _glfwCreateContextEGL(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, const _GLFWfbconfig *fbconfig);
++void _glfwDestroyContextEGL(_GLFWwindow *window);
+ #if defined(_GLFW_X11)
+ bool _glfwChooseVisualEGL(const _GLFWwndconfig *wndconfig, const _GLFWctxconfig *ctxconfig, const _GLFWfbconfig *fbconfig, Visual **visual, int *depth);
+ #endif /*_GLFW_X11*/
+diff --git a/glfw/glfw.py b/glfw/glfw.py
+index 4bca08f..02f0d53 100755
+--- a/glfw/glfw.py
++++ b/glfw/glfw.py
+@@ -123,6 +123,11 @@ def generate_wrappers(glfw_header: str) -> None:
+     void glfwWaylandInjectMouseMotionAbsolute(unsigned int x, unsigned int y, unsigned int x_extent, unsigned int y_extent)
+     void glfwWaylandInjectMouseButton(int button, int action)
+     void glfwWaylandInjectKey(int key, int action, int mods)
++    unsigned int glfwWaylandGetDefaultFramebuffer(GLFWwindow *handle)
++    bool glfwWaylandHasPendingGpuSwitch(char *target_buf, size_t target_buf_sz)
++    bool glfwWaylandGpuSwitchIsNoop(const char *target)
++    bool glfwWaylandSwitchGpu(const char *target, char *err_buf, size_t err_buf_sz)
++    void glfwWaylandFinishGpuSwitch(bool ok, const char *gl_vendor, const char *gl_renderer, const char *err_msg)
+ """.splitlines():
+         if line:
+             functions.append(Function(line.strip(), check_fail=False))
+diff --git a/glfw/internal.h b/glfw/internal.h
+index 5aa6909..f788003 100644
+--- a/glfw/internal.h
++++ b/glfw/internal.h
+@@ -447,6 +447,8 @@ struct _GLFWwindow {
+     _GLFWcontext context;
+ #ifdef _GLFW_WAYLAND
+     bool swaps_disallowed;
++    _GLFWctxconfig saved_ctxconfig;
++    _GLFWfbconfig saved_fbconfig;
+ #else
+     const bool swaps_disallowed;
+ #endif
+diff --git a/glfw/source-info.json b/glfw/source-info.json
+index da95407..0fcab55 100644
+--- a/glfw/source-info.json
++++ b/glfw/source-info.json
+@@ -69,11 +69,13 @@
+       "linux_desktop_settings.h",
+       "linux_session_monitor.h",
+       "wl_client_side_decorations.h",
++      "wl_gpu_switch.h",
+       "main_loop.h"
+     ],
+     "protocols": [
+       "stable/xdg-shell/xdg-shell.xml",
+       "stable/viewporter/viewporter.xml",
++      "stable/linux-dmabuf/linux-dmabuf-v1.xml",
+       "unstable/relative-pointer/relative-pointer-unstable-v1.xml",
+       "unstable/pointer-constraints/pointer-constraints-unstable-v1.xml",
+       "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml",
+@@ -119,6 +121,7 @@
+       "momentum-scroll.c",
+       "linux_notify.c",
+       "linux_session_monitor.c",
++      "wl_gpu_switch.c",
+       "wl_inject.c"
+     ]
+   },
+diff --git a/glfw/wl_gpu_switch.c b/glfw/wl_gpu_switch.c
+new file mode 100644
+index 0000000..9e05735
+--- /dev/null
++++ b/glfw/wl_gpu_switch.c
+@@ -0,0 +1,1580 @@
++/*
++ * wl_gpu_switch.c
++ * Runtime Wayland GPU switching (native wl_egl_window <-> GBM + zwp_linux_dmabuf_v1).
++ *
++ * Distributed under terms of the GPL3 license.
++ */
++
++#define _GNU_SOURCE
++#include "internal.h"
++#include "wl_gpu_switch.h"
++
++#include <dirent.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <math.h>
++#include <poll.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++// EGL / GL / DRM / GBM constants (Khronos ABI)
++#ifndef EGL_PLATFORM_GBM_KHR
++#define EGL_PLATFORM_GBM_KHR 0x31D7
++#endif
++#ifndef EGL_LINUX_DMA_BUF_EXT
++#define EGL_LINUX_DMA_BUF_EXT 0x3270
++#endif
++#ifndef EGL_LINUX_DRM_FOURCC_EXT
++#define EGL_LINUX_DRM_FOURCC_EXT 0x3271
++#endif
++#ifndef EGL_DMA_BUF_PLANE0_FD_EXT
++#define EGL_DMA_BUF_PLANE0_FD_EXT 0x3272
++#define EGL_DMA_BUF_PLANE0_OFFSET_EXT 0x3273
++#define EGL_DMA_BUF_PLANE0_PITCH_EXT 0x3274
++#define EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT 0x3443
++#define EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT 0x3444
++#endif
++#ifndef EGL_DMA_BUF_PLANE1_FD_EXT
++#define EGL_DMA_BUF_PLANE1_FD_EXT 0x3275
++#define EGL_DMA_BUF_PLANE1_OFFSET_EXT 0x3276
++#define EGL_DMA_BUF_PLANE1_PITCH_EXT 0x3277
++#define EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT 0x3445
++#define EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT 0x3446
++#endif
++#ifndef EGL_DMA_BUF_PLANE2_FD_EXT
++#define EGL_DMA_BUF_PLANE2_FD_EXT 0x3278
++#define EGL_DMA_BUF_PLANE2_OFFSET_EXT 0x3279
++#define EGL_DMA_BUF_PLANE2_PITCH_EXT 0x327A
++#define EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT 0x3447
++#define EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT 0x3448
++#endif
++#ifndef EGL_DMA_BUF_PLANE3_FD_EXT
++#define EGL_DMA_BUF_PLANE3_FD_EXT 0x3440
++#define EGL_DMA_BUF_PLANE3_OFFSET_EXT 0x3441
++#define EGL_DMA_BUF_PLANE3_PITCH_EXT 0x3442
++#define EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT 0x3449
++#define EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT 0x344A
++#endif
++#ifndef EGL_DEVICE_EXT
++#define EGL_DEVICE_EXT 0x322C
++#endif
++#ifndef EGL_DRM_DEVICE_FILE_EXT
++#define EGL_DRM_DEVICE_FILE_EXT 0x3233
++#endif
++#ifndef EGL_DRM_RENDER_NODE_FILE_EXT
++#define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
++#endif
++
++#define DRM_FORMAT_ARGB8888_LOCAL 0x34325241u
++#define DRM_FORMAT_MOD_INVALID_LOCAL 0x00ffffffffffffffULL
++#define GBM_BO_USE_SCANOUT_LOCAL (1u << 0)
++#define GBM_BO_USE_RENDERING_LOCAL (1u << 2)
++#define GBM_BO_USE_LINEAR_LOCAL (1u << 4)
++
++#ifndef GL_FRAMEBUFFER
++#define GL_FRAMEBUFFER 0x8D40
++#endif
++#ifndef GL_READ_FRAMEBUFFER
++#define GL_READ_FRAMEBUFFER 0x8CA8
++#endif
++#ifndef GL_DRAW_FRAMEBUFFER
++#define GL_DRAW_FRAMEBUFFER 0x8CA9
++#endif
++#ifndef GL_READ_FRAMEBUFFER_BINDING
++#define GL_READ_FRAMEBUFFER_BINDING 0x8CAA
++#endif
++#ifndef GL_DRAW_FRAMEBUFFER_BINDING
++#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
++#endif
++#ifndef GL_RENDERBUFFER
++#define GL_RENDERBUFFER 0x8D41
++#endif
++#ifndef GL_COLOR_ATTACHMENT0
++#define GL_COLOR_ATTACHMENT0 0x8CE0
++#endif
++#ifndef GL_FRAMEBUFFER_COMPLETE
++#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
++#endif
++#ifndef GL_SRGB8_ALPHA8
++#define GL_SRGB8_ALPHA8 0x8C43
++#endif
++#ifndef GL_TEXTURE_2D
++#define GL_TEXTURE_2D 0x0DE1
++#endif
++#ifndef GL_TEXTURE_MIN_FILTER
++#define GL_TEXTURE_MIN_FILTER 0x2801
++#endif
++#ifndef GL_TEXTURE_MAG_FILTER
++#define GL_TEXTURE_MAG_FILTER 0x2800
++#endif
++#ifndef GL_TEXTURE_WRAP_S
++#define GL_TEXTURE_WRAP_S 0x2802
++#endif
++#ifndef GL_TEXTURE_WRAP_T
++#define GL_TEXTURE_WRAP_T 0x2803
++#endif
++#ifndef GL_NEAREST
++#define GL_NEAREST 0x2600
++#endif
++#ifndef GL_CLAMP_TO_EDGE
++#define GL_CLAMP_TO_EDGE 0x812F
++#endif
++#ifndef GL_SCISSOR_TEST
++#define GL_SCISSOR_TEST 0x0C11
++#endif
++#ifndef GL_FRAMEBUFFER_SRGB
++#define GL_FRAMEBUFFER_SRGB 0x8DB9
++#endif
++#ifndef GL_COLOR_BUFFER_BIT
++#define GL_COLOR_BUFFER_BIT 0x00004000
++#endif
++
++// GBM function pointers loaded via dlopen
++typedef struct gbm_device *(*PFN_gbm_create_device)(int fd);
++typedef void (*PFN_gbm_device_destroy)(struct gbm_device *);
++typedef struct gbm_bo *(*PFN_gbm_bo_create)(struct gbm_device *, uint32_t w, uint32_t h, uint32_t fmt, uint32_t flags);
++typedef void (*PFN_gbm_bo_destroy)(struct gbm_bo *);
++typedef int (*PFN_gbm_bo_get_plane_count)(struct gbm_bo *);
++typedef int (*PFN_gbm_bo_get_fd_for_plane)(struct gbm_bo *, int plane);
++typedef uint32_t (*PFN_gbm_bo_get_stride_for_plane)(struct gbm_bo *, int plane);
++typedef uint32_t (*PFN_gbm_bo_get_offset)(struct gbm_bo *, int plane);
++typedef uint64_t (*PFN_gbm_bo_get_modifier)(struct gbm_bo *);
++typedef int (*PFN_gbm_bo_get_fd)(struct gbm_bo *);
++typedef uint32_t (*PFN_gbm_bo_get_stride)(struct gbm_bo *);
++
++static struct {
++    bool loaded;
++    PFN_gbm_create_device create_device;
++    PFN_gbm_device_destroy device_destroy;
++    PFN_gbm_bo_create bo_create;
++    PFN_gbm_bo_destroy bo_destroy;
++    PFN_gbm_bo_get_plane_count bo_get_plane_count;
++    PFN_gbm_bo_get_fd_for_plane bo_get_fd_for_plane;
++    PFN_gbm_bo_get_stride_for_plane bo_get_stride_for_plane;
++    PFN_gbm_bo_get_offset bo_get_offset;
++    PFN_gbm_bo_get_modifier bo_get_modifier;
++    PFN_gbm_bo_get_fd bo_get_fd;
++    PFN_gbm_bo_get_stride bo_get_stride;
++} gbm_fns;
++
++// EGL extension + GL helper pointers loaded lazily via eglGetProcAddress
++typedef void *EGLImageKHR_local;
++typedef void *EGLDeviceEXT_local;
++typedef intptr_t EGLAttrib_local;
++typedef int GLsizei_local;
++typedef unsigned char GLboolean_local;
++
++#ifndef EGL_HEIGHT
++#define EGL_HEIGHT 0x3056
++#endif
++#ifndef EGL_WIDTH
++#define EGL_WIDTH 0x3057
++#endif
++
++typedef EGLImageKHR_local(EGLAPIENTRY *PFN_eglCreateImageKHR)(EGLDisplay, EGLContext, EGLenum, void *, const EGLint *);
++typedef EGLBoolean(EGLAPIENTRY *PFN_eglDestroyImageKHR)(EGLDisplay, EGLImageKHR_local);
++typedef EGLBoolean(EGLAPIENTRY *PFN_eglQueryDisplayAttribEXT)(EGLDisplay, EGLint, EGLAttrib_local *);
++typedef const char *(EGLAPIENTRY *PFN_eglQueryDeviceStringEXT)(EGLDeviceEXT_local, EGLint);
++
++typedef void(APIENTRY *PFN_glGenTextures)(GLsizei_local, GLuint *);
++typedef void(APIENTRY *PFN_glDeleteTextures)(GLsizei_local, const GLuint *);
++typedef void(APIENTRY *PFN_glBindTexture)(GLenum, GLuint);
++typedef void(APIENTRY *PFN_glTexParameteri)(GLenum, GLenum, GLint);
++typedef void(APIENTRY *PFN_glGenFramebuffers)(GLsizei_local, GLuint *);
++typedef void(APIENTRY *PFN_glDeleteFramebuffers)(GLsizei_local, const GLuint *);
++typedef void(APIENTRY *PFN_glBindFramebuffer)(GLenum, GLuint);
++typedef void(APIENTRY *PFN_glFramebufferTexture2D)(GLenum, GLenum, GLenum, GLuint, GLint);
++typedef void(APIENTRY *PFN_glFramebufferRenderbuffer)(GLenum, GLenum, GLenum, GLuint);
++typedef GLenum(APIENTRY *PFN_glCheckFramebufferStatus)(GLenum);
++typedef void(APIENTRY *PFN_glGenRenderbuffers)(GLsizei_local, GLuint *);
++typedef void(APIENTRY *PFN_glDeleteRenderbuffers)(GLsizei_local, const GLuint *);
++typedef void(APIENTRY *PFN_glBindRenderbuffer)(GLenum, GLuint);
++typedef void(APIENTRY *PFN_glRenderbufferStorage)(GLenum, GLenum, GLsizei_local, GLsizei_local);
++typedef void(APIENTRY *PFN_glBlitFramebuffer)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
++typedef void(APIENTRY *PFN_glGetIntegerv)(GLenum, GLint *);
++typedef GLboolean_local(APIENTRY *PFN_glIsEnabled)(GLenum);
++typedef void(APIENTRY *PFN_glEnable)(GLenum);
++typedef void(APIENTRY *PFN_glDisable)(GLenum);
++typedef void(APIENTRY *PFN_glFlush)(void);
++typedef void(APIENTRY *PFN_glEGLImageTargetTexture2DOES)(GLenum, void *);
++
++static struct {
++    bool loaded;
++    PFN_eglCreateImageKHR eglCreateImageKHR;
++    PFN_eglDestroyImageKHR eglDestroyImageKHR;
++    PFN_eglQueryDisplayAttribEXT eglQueryDisplayAttribEXT;
++    PFN_eglQueryDeviceStringEXT eglQueryDeviceStringEXT;
++    PFN_glGenTextures glGenTextures;
++    PFN_glDeleteTextures glDeleteTextures;
++    PFN_glBindTexture glBindTexture;
++    PFN_glTexParameteri glTexParameteri;
++    PFN_glGenFramebuffers glGenFramebuffers;
++    PFN_glDeleteFramebuffers glDeleteFramebuffers;
++    PFN_glBindFramebuffer glBindFramebuffer;
++    PFN_glFramebufferTexture2D glFramebufferTexture2D;
++    PFN_glFramebufferRenderbuffer glFramebufferRenderbuffer;
++    PFN_glCheckFramebufferStatus glCheckFramebufferStatus;
++    PFN_glGenRenderbuffers glGenRenderbuffers;
++    PFN_glDeleteRenderbuffers glDeleteRenderbuffers;
++    PFN_glBindRenderbuffer glBindRenderbuffer;
++    PFN_glRenderbufferStorage glRenderbufferStorage;
++    PFN_glBlitFramebuffer glBlitFramebuffer;
++    PFN_glGetIntegerv glGetIntegerv;
++    PFN_glIsEnabled glIsEnabled;
++    PFN_glEnable glEnable;
++    PFN_glDisable glDisable;
++    PFN_glFlush glFlush;
++    PFN_glEGLImageTargetTexture2DOES glEGLImageTargetTexture2DOES;
++} gl_fns;
++
++#define GPU (_glfw.wl.gpu)
++
++static bool
++load_gbm_library(void) {
++    if (gbm_fns.loaded) return true;
++    if (!GPU.gbm_lib) {
++        const char *sonames[] = {
++#ifdef _GLFW_GBM_LIBRARY
++            _GLFW_GBM_LIBRARY,
++#endif
++            "libgbm.so.1",
++            NULL,
++        };
++        for (int i = 0; sonames[i]; i++) {
++            GPU.gbm_lib = _glfw_dlopen(sonames[i]);
++            if (GPU.gbm_lib) break;
++        }
++    }
++    if (!GPU.gbm_lib) return false;
++
++    glfw_dlsym(gbm_fns.create_device, GPU.gbm_lib, "gbm_create_device");
++    glfw_dlsym(gbm_fns.device_destroy, GPU.gbm_lib, "gbm_device_destroy");
++    glfw_dlsym(gbm_fns.bo_create, GPU.gbm_lib, "gbm_bo_create");
++    glfw_dlsym(gbm_fns.bo_destroy, GPU.gbm_lib, "gbm_bo_destroy");
++    glfw_dlsym(gbm_fns.bo_get_plane_count, GPU.gbm_lib, "gbm_bo_get_plane_count");
++    glfw_dlsym(gbm_fns.bo_get_fd_for_plane, GPU.gbm_lib, "gbm_bo_get_fd_for_plane");
++    glfw_dlsym(gbm_fns.bo_get_stride_for_plane, GPU.gbm_lib, "gbm_bo_get_stride_for_plane");
++    glfw_dlsym(gbm_fns.bo_get_offset, GPU.gbm_lib, "gbm_bo_get_offset");
++    glfw_dlsym(gbm_fns.bo_get_modifier, GPU.gbm_lib, "gbm_bo_get_modifier");
++    glfw_dlsym(gbm_fns.bo_get_fd, GPU.gbm_lib, "gbm_bo_get_fd");
++    glfw_dlsym(gbm_fns.bo_get_stride, GPU.gbm_lib, "gbm_bo_get_stride");
++
++    if (!gbm_fns.create_device || !gbm_fns.device_destroy || !gbm_fns.bo_create || !gbm_fns.bo_destroy ||
++        (!gbm_fns.bo_get_fd_for_plane && !gbm_fns.bo_get_fd) ||
++        (!gbm_fns.bo_get_stride_for_plane && !gbm_fns.bo_get_stride)) {
++        return false;
++    }
++    gbm_fns.loaded = true;
++    return true;
++}
++
++static bool
++load_gl_helper_procs(void) {
++    if (gl_fns.loaded) return true;
++    if (!_glfw.egl.GetProcAddress) return false;
++#define LOAD_PROC(field, type, name) gl_fns.field = (type)_glfw.egl.GetProcAddress(name)
++    LOAD_PROC(eglCreateImageKHR, PFN_eglCreateImageKHR, "eglCreateImageKHR");
++    LOAD_PROC(eglDestroyImageKHR, PFN_eglDestroyImageKHR, "eglDestroyImageKHR");
++    LOAD_PROC(eglQueryDisplayAttribEXT, PFN_eglQueryDisplayAttribEXT, "eglQueryDisplayAttribEXT");
++    LOAD_PROC(eglQueryDeviceStringEXT, PFN_eglQueryDeviceStringEXT, "eglQueryDeviceStringEXT");
++    LOAD_PROC(glGenTextures, PFN_glGenTextures, "glGenTextures");
++    LOAD_PROC(glDeleteTextures, PFN_glDeleteTextures, "glDeleteTextures");
++    LOAD_PROC(glBindTexture, PFN_glBindTexture, "glBindTexture");
++    LOAD_PROC(glTexParameteri, PFN_glTexParameteri, "glTexParameteri");
++    LOAD_PROC(glGenFramebuffers, PFN_glGenFramebuffers, "glGenFramebuffers");
++    LOAD_PROC(glDeleteFramebuffers, PFN_glDeleteFramebuffers, "glDeleteFramebuffers");
++    LOAD_PROC(glBindFramebuffer, PFN_glBindFramebuffer, "glBindFramebuffer");
++    LOAD_PROC(glFramebufferTexture2D, PFN_glFramebufferTexture2D, "glFramebufferTexture2D");
++    LOAD_PROC(glFramebufferRenderbuffer, PFN_glFramebufferRenderbuffer, "glFramebufferRenderbuffer");
++    LOAD_PROC(glCheckFramebufferStatus, PFN_glCheckFramebufferStatus, "glCheckFramebufferStatus");
++    LOAD_PROC(glGenRenderbuffers, PFN_glGenRenderbuffers, "glGenRenderbuffers");
++    LOAD_PROC(glDeleteRenderbuffers, PFN_glDeleteRenderbuffers, "glDeleteRenderbuffers");
++    LOAD_PROC(glBindRenderbuffer, PFN_glBindRenderbuffer, "glBindRenderbuffer");
++    LOAD_PROC(glRenderbufferStorage, PFN_glRenderbufferStorage, "glRenderbufferStorage");
++    LOAD_PROC(glBlitFramebuffer, PFN_glBlitFramebuffer, "glBlitFramebuffer");
++    LOAD_PROC(glGetIntegerv, PFN_glGetIntegerv, "glGetIntegerv");
++    LOAD_PROC(glIsEnabled, PFN_glIsEnabled, "glIsEnabled");
++    LOAD_PROC(glEnable, PFN_glEnable, "glEnable");
++    LOAD_PROC(glDisable, PFN_glDisable, "glDisable");
++    LOAD_PROC(glFlush, PFN_glFlush, "glFlush");
++    LOAD_PROC(glEGLImageTargetTexture2DOES, PFN_glEGLImageTargetTexture2DOES, "glEGLImageTargetTexture2DOES");
++#undef LOAD_PROC
++
++    if (!gl_fns.eglCreateImageKHR || !gl_fns.eglDestroyImageKHR || !gl_fns.glGenTextures || !gl_fns.glDeleteTextures ||
++        !gl_fns.glBindTexture || !gl_fns.glTexParameteri || !gl_fns.glGenFramebuffers || !gl_fns.glDeleteFramebuffers ||
++        !gl_fns.glBindFramebuffer || !gl_fns.glFramebufferTexture2D || !gl_fns.glFramebufferRenderbuffer ||
++        !gl_fns.glCheckFramebufferStatus || !gl_fns.glGenRenderbuffers || !gl_fns.glDeleteRenderbuffers ||
++        !gl_fns.glBindRenderbuffer || !gl_fns.glRenderbufferStorage || !gl_fns.glBlitFramebuffer ||
++        !gl_fns.glGetIntegerv || !gl_fns.glIsEnabled || !gl_fns.glEnable || !gl_fns.glDisable || !gl_fns.glFlush ||
++        !gl_fns.glEGLImageTargetTexture2DOES) {
++        return false;
++    }
++    gl_fns.loaded = true;
++    return true;
++}
++
++// DRM / PCI device helpers {{{
++
++static bool
++resolve_dev_to_render_node(dev_t dev, char *out, size_t out_sz, dev_t *out_render_dev) {
++    if (dev == 0) return false;
++    if (minor(dev) >= 128) {
++        char direct[64];
++        int dn = snprintf(direct, sizeof(direct), "/dev/dri/renderD%u", minor(dev));
++        struct stat dst;
++        if (dn > 0 && (size_t)dn < sizeof(direct) && stat(direct, &dst) == 0 && S_ISCHR(dst.st_mode) && dst.st_rdev == dev) {
++            if ((size_t)dn >= out_sz) return false;
++            memcpy(out, direct, (size_t)dn + 1);
++            if (out_render_dev) *out_render_dev = dst.st_rdev;
++            return true;
++        }
++    }
++    DIR *d = opendir("/dev/dri");
++    if (d) {
++        struct dirent *de;
++        while ((de = readdir(d)) != NULL) {
++            if (strncmp(de->d_name, "renderD", 7) != 0) continue;
++            char candidate[300];
++            int n = snprintf(candidate, sizeof(candidate), "/dev/dri/%s", de->d_name);
++            if (n < 0 || (size_t)n >= sizeof(candidate)) continue;
++            struct stat st;
++            if (stat(candidate, &st) == 0 && S_ISCHR(st.st_mode) && st.st_rdev == dev) {
++                if ((size_t)n >= out_sz) {
++                    closedir(d);
++                    return false;
++                }
++                memcpy(out, candidate, (size_t)n + 1);
++                if (out_render_dev) *out_render_dev = st.st_rdev;
++                closedir(d);
++                return true;
++            }
++        }
++        closedir(d);
++    }
++
++    // dev might be a primary card node; map via sysfs to its renderD* sibling
++    char sysdir[128];
++    snprintf(sysdir, sizeof(sysdir), "/sys/dev/char/%u:%u/device/drm", major(dev), minor(dev));
++    d = opendir(sysdir);
++    if (!d) return false;
++    struct dirent *de;
++    while ((de = readdir(d)) != NULL) {
++        if (strncmp(de->d_name, "renderD", 7) != 0) continue;
++        char candidate[300];
++        int n = snprintf(candidate, sizeof(candidate), "/dev/dri/%s", de->d_name);
++        if (n < 0 || (size_t)n >= sizeof(candidate)) continue;
++        struct stat st;
++        if (stat(candidate, &st) == 0 && S_ISCHR(st.st_mode)) {
++            if ((size_t)n >= out_sz) {
++                closedir(d);
++                return false;
++            }
++            memcpy(out, candidate, (size_t)n + 1);
++            if (out_render_dev) *out_render_dev = st.st_rdev;
++            closedir(d);
++            return true;
++        }
++    }
++    closedir(d);
++    return false;
++}
++
++static bool
++resolve_path_to_render_node(const char *path, char *out, size_t out_sz, dev_t *out_render_dev) {
++    struct stat st;
++    if (!path || !path[0]) return false;
++    if (stat(path, &st) != 0 || !S_ISCHR(st.st_mode)) return false;
++    return resolve_dev_to_render_node(st.st_rdev, out, out_sz, out_render_dev);
++}
++
++static bool
++is_nvidia_dev(dev_t dev) {
++    if (dev == 0) return false;
++    char linkpath[128], target[256];
++    snprintf(linkpath, sizeof(linkpath), "/sys/dev/char/%u:%u/device/driver", major(dev), minor(dev));
++    ssize_t n = readlink(linkpath, target, sizeof(target) - 1);
++    if (n <= 0) return false;
++    target[n] = '\0';
++    const char *base = strrchr(target, '/');
++    base = base ? base + 1 : target;
++    return strcmp(base, "nvidia") == 0;
++}
++
++static bool
++has_nvidia_pci_gpu(void) {
++    DIR *d = opendir("/sys/bus/pci/devices");
++    if (!d) return false;
++    struct dirent *de;
++    bool found = false;
++    while ((de = readdir(d)) != NULL) {
++        if (de->d_name[0] == '.') continue;
++        char vpath[300], cpath[300], buf[32];
++        snprintf(vpath, sizeof(vpath), "/sys/bus/pci/devices/%s/vendor", de->d_name);
++        FILE *f = fopen(vpath, "r");
++        if (!f) continue;
++        bool is_nv = fgets(buf, sizeof(buf), f) && strncmp(buf, "0x10de", 6) == 0;
++        fclose(f);
++        if (!is_nv) continue;
++        snprintf(cpath, sizeof(cpath), "/sys/bus/pci/devices/%s/class", de->d_name);
++        f = fopen(cpath, "r");
++        if (!f) continue;
++        bool is_display = fgets(buf, sizeof(buf), f) && strncmp(buf, "0x03", 4) == 0;
++        fclose(f);
++        if (is_display) {
++            found = true;
++            break;
++        }
++    }
++    closedir(d);
++    return found;
++}
++
++static bool
++query_egl_display_render_node(EGLDisplay dpy, char *out, size_t out_sz, dev_t *out_dev) {
++    if (!dpy || !_glfw.egl.GetProcAddress) return false;
++    PFN_eglQueryDisplayAttribEXT pQueryDisplayAttribEXT =
++        (PFN_eglQueryDisplayAttribEXT)_glfw.egl.GetProcAddress("eglQueryDisplayAttribEXT");
++    PFN_eglQueryDeviceStringEXT pQueryDeviceStringEXT =
++        (PFN_eglQueryDeviceStringEXT)_glfw.egl.GetProcAddress("eglQueryDeviceStringEXT");
++    if (!pQueryDisplayAttribEXT || !pQueryDeviceStringEXT) return false;
++
++    EGLAttrib_local dev_attr = 0;
++    if (!pQueryDisplayAttribEXT(dpy, EGL_DEVICE_EXT, &dev_attr) || !dev_attr) return false;
++    EGLDeviceEXT_local egl_dev = (EGLDeviceEXT_local)dev_attr;
++    const char *rnode = pQueryDeviceStringEXT(egl_dev, EGL_DRM_RENDER_NODE_FILE_EXT);
++    if (rnode && rnode[0] && resolve_path_to_render_node(rnode, out, out_sz, out_dev)) return true;
++    const char *dnode = pQueryDeviceStringEXT(egl_dev, EGL_DRM_DEVICE_FILE_EXT);
++    if (dnode && dnode[0] && resolve_path_to_render_node(dnode, out, out_sz, out_dev)) return true;
++    return false;
++}
++
++// }}}
++
++// State file and control socket {{{
++
++static void
++write_state_file(void) {
++    if (!GPU.state_file_path[0]) return;
++    char tmp_path[300];
++    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", GPU.state_file_path);
++    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
++    if (fd < 0) return;
++    char buf[768];
++    int n = snprintf(
++        buf,
++        sizeof(buf),
++        "mode=%s\nrender_node=%s\ndev=%u:%u\nmain_device=%u:%u\nauto_follow=%d\nvendor=%s\nrenderer=%s\n",
++        GPU.using_gbm ? "gbm" : "native",
++        GPU.active_render_node[0] ? GPU.active_render_node : "unknown",
++        major(GPU.active_dev),
++        minor(GPU.active_dev),
++        major(GPU.dmabuf_main_device),
++        minor(GPU.dmabuf_main_device),
++        GPU.auto_follow ? 1 : 0,
++        GPU.active_gl_vendor,
++        GPU.active_gl_renderer);
++    if (n > 0) {
++        size_t len = (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1;
++        ssize_t written = write(fd, buf, len);
++        (void)written;
++    }
++    close(fd);
++    rename(tmp_path, GPU.state_file_path);
++}
++
++static void
++write_all_and_close(int fd, const char *msg) {
++    if (fd < 0) return;
++    size_t len = strlen(msg);
++    size_t off = 0;
++    while (off < len) {
++        ssize_t w = write(fd, msg + off, len - off);
++        if (w < 0) {
++            if (errno == EINTR) continue;
++            break;
++        }
++        off += (size_t)w;
++    }
++    close(fd);
++}
++
++static void
++format_status_line(char *buf, size_t sz, const char *prefix) {
++    snprintf(
++        buf,
++        sz,
++        "%s mode=%s render_node=%s dev=%u:%u main_device=%u:%u auto_follow=%d vendor=%s renderer=%s\n",
++        prefix,
++        GPU.using_gbm ? "gbm" : "native",
++        GPU.active_render_node[0] ? GPU.active_render_node : "unknown",
++        major(GPU.active_dev),
++        minor(GPU.active_dev),
++        major(GPU.dmabuf_main_device),
++        minor(GPU.dmabuf_main_device),
++        GPU.auto_follow ? 1 : 0,
++        GPU.active_gl_vendor[0] ? GPU.active_gl_vendor : "unknown",
++        GPU.active_gl_renderer[0] ? GPU.active_gl_renderer : "unknown");
++}
++
++static void
++on_ctrl_socket_ready(int listen_fd, int events UNUSED, void *data UNUSED) {
++    for (;;) {
++        int cfd = accept4(listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
++        if (cfd < 0) {
++            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
++            if (errno == EINTR) continue;
++            break;
++        }
++        char line[256];
++        size_t pos = 0;
++        bool got_nl = false;
++        for (int tries = 0; tries < 5 && pos + 1 < sizeof(line); tries++) {
++            ssize_t r = read(cfd, line + pos, sizeof(line) - 1 - pos);
++            if (r > 0) {
++                pos += (size_t)r;
++                if (memchr(line, '\n', pos) != NULL) {
++                    got_nl = true;
++                    break;
++                }
++                continue;
++            }
++            if (r == 0) break;
++            if (errno == EINTR) continue;
++            if (errno == EAGAIN || errno == EWOULDBLOCK) {
++                if (pos > 0 && got_nl) break;
++                struct pollfd pfd = {.fd = cfd, .events = POLLIN};
++                if (poll(&pfd, 1, 50) <= 0) break;
++                continue;
++            }
++            break;
++        }
++        line[pos] = '\0';
++        while (pos > 0 && (line[pos - 1] == '\n' || line[pos - 1] == '\r' || line[pos - 1] == ' ' || line[pos - 1] == '\t')) {
++            line[--pos] = '\0';
++        }
++
++        if (strcmp(line, "status") == 0) {
++            char reply[768];
++            format_status_line(reply, sizeof(reply), "OK");
++            write_all_and_close(cfd, reply);
++        } else if (strncmp(line, "auto ", 5) == 0) {
++            const char *arg = line + 5;
++            while (*arg == ' ' || *arg == '\t') arg++;
++            if (strcmp(arg, "0") == 0 || strcmp(arg, "off") == 0 || strcmp(arg, "false") == 0) {
++                GPU.auto_follow = false;
++                write_state_file();
++                write_all_and_close(cfd, "OK auto_follow=0\n");
++            } else if (strcmp(arg, "1") == 0 || strcmp(arg, "on") == 0 || strcmp(arg, "true") == 0) {
++                GPU.auto_follow = true;
++                write_state_file();
++                write_all_and_close(cfd, "OK auto_follow=1\n");
++            } else {
++                write_all_and_close(cfd, "ERR invalid auto value\n");
++            }
++        } else if (strncmp(line, "switch ", 7) == 0) {
++            const char *arg = line + 7;
++            while (*arg == ' ' || *arg == '\t') arg++;
++            size_t arg_len = strlen(arg);
++            if (!arg[0]) {
++                write_all_and_close(cfd, "ERR missing switch target\n");
++            } else if (arg_len >= sizeof(GPU.pending_target)) {
++                write_all_and_close(cfd, "ERR target too long\n");
++            } else if (GPU.pending_ctrl_fd >= 0) {
++                write_all_and_close(cfd, "ERR busy\n");
++            } else {
++                GPU.pending_ctrl_fd = cfd;
++                GPU.pending_switch = true;
++                memcpy(GPU.pending_target, arg, arg_len + 1);
++                _glfwPlatformPostEmptyEvent();
++            }
++        } else {
++            write_all_and_close(cfd, "ERR unknown command\n");
++        }
++    }
++}
++
++// }}}
++
++// zwp_linux_dmabuf_v1 / feedback listeners {{{
++
++static void
++dmabuf_feedback_done(void *data UNUSED, struct zwp_linux_dmabuf_feedback_v1 *fb UNUSED) {
++    dev_t prev = GPU.dmabuf_main_device;
++    GPU.dmabuf_main_device = GPU.dmabuf_pending_main_device;
++    GPU.has_dmabuf_main_device = (GPU.dmabuf_main_device != 0);
++    if (GPU.initialized && GPU.auto_follow && GPU.has_dmabuf_main_device &&
++        GPU.dmabuf_main_device != prev && GPU.dmabuf_main_device != GPU.active_dev &&
++        GPU.pending_ctrl_fd < 0) {
++        char node_path[128];
++        if (resolve_dev_to_render_node(GPU.dmabuf_main_device, node_path, sizeof(node_path), NULL)) {
++            GPU.pending_switch = true;
++            snprintf(GPU.pending_target, sizeof(GPU.pending_target), "%s", node_path);
++            _glfwPlatformPostEmptyEvent();
++        }
++    }
++    if (GPU.initialized) write_state_file();
++}
++
++static void
++dmabuf_feedback_format_table(void *data UNUSED, struct zwp_linux_dmabuf_feedback_v1 *fb UNUSED, int32_t fd, uint32_t size UNUSED) {
++    if (fd >= 0) close(fd);
++}
++
++static void
++dmabuf_feedback_main_device(void *data UNUSED, struct zwp_linux_dmabuf_feedback_v1 *fb UNUSED, struct wl_array *device) {
++    dev_t dev = 0;
++    if (device && device->size == sizeof(dev_t)) memcpy(&dev, device->data, sizeof(dev_t));
++    GPU.dmabuf_pending_main_device = dev;
++}
++
++static void
++dmabuf_feedback_tranche_done(void *data UNUSED, struct zwp_linux_dmabuf_feedback_v1 *fb UNUSED) {}
++
++static void
++dmabuf_feedback_tranche_target_device(void *data UNUSED, struct zwp_linux_dmabuf_feedback_v1 *fb UNUSED, struct wl_array *device UNUSED) {}
++
++static void
++dmabuf_feedback_tranche_formats(void *data UNUSED, struct zwp_linux_dmabuf_feedback_v1 *fb UNUSED, struct wl_array *indices UNUSED) {}
++
++static void
++dmabuf_feedback_tranche_flags(void *data UNUSED, struct zwp_linux_dmabuf_feedback_v1 *fb UNUSED, uint32_t flags UNUSED) {}
++
++static const struct zwp_linux_dmabuf_feedback_v1_listener dmabuf_feedback_listener = {
++    .done = dmabuf_feedback_done,
++    .format_table = dmabuf_feedback_format_table,
++    .main_device = dmabuf_feedback_main_device,
++    .tranche_done = dmabuf_feedback_tranche_done,
++    .tranche_target_device = dmabuf_feedback_tranche_target_device,
++    .tranche_formats = dmabuf_feedback_tranche_formats,
++    .tranche_flags = dmabuf_feedback_tranche_flags,
++};
++
++void
++_glfwWaylandGpuBindDmabuf(struct wl_registry *registry, uint32_t name, uint32_t version) {
++    if (GPU.dmabuf) return;
++    uint32_t bind_ver = version < 4 ? version : 4;
++    if (bind_ver < 3) return; // need create_immed (v2+) / modifiers (v3+)
++    GPU.dmabuf_version = bind_ver;
++    GPU.dmabuf = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, bind_ver);
++    if (GPU.dmabuf && bind_ver >= 4) {
++        GPU.default_feedback = zwp_linux_dmabuf_v1_get_default_feedback(GPU.dmabuf);
++        if (GPU.default_feedback) {
++            zwp_linux_dmabuf_feedback_v1_add_listener(GPU.default_feedback, &dmabuf_feedback_listener, NULL);
++        }
++    }
++}
++
++void
++_glfwWaylandGpuInit(void) {
++    GPU.gbm_fd = -1;
++    GPU.ctrl_listen_fd = -1;
++    GPU.pending_ctrl_fd = -1;
++    GPU.auto_follow = true;
++    const char *env_auto = getenv("KITTY_GPU_AUTO_FOLLOW");
++    if (env_auto && (strcmp(env_auto, "0") == 0 || strcmp(env_auto, "no") == 0 || strcmp(env_auto, "false") == 0 || strcmp(env_auto, "off") == 0)) {
++        GPU.auto_follow = false;
++    }
++
++    const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
++    if (runtime_dir && runtime_dir[0]) {
++        pid_t pid = getpid();
++        snprintf(GPU.state_file_path, sizeof(GPU.state_file_path), "%s/kitty-gpu-%d.state", runtime_dir, (int)pid);
++        snprintf(GPU.ctrl_sock_path, sizeof(GPU.ctrl_sock_path), "%s/kitty-gpu-%d.sock", runtime_dir, (int)pid);
++        struct sockaddr_un addr;
++        memset(&addr, 0, sizeof(addr));
++        if (strlen(GPU.ctrl_sock_path) < sizeof(addr.sun_path)) {
++            int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
++            if (fd >= 0) {
++                addr.sun_family = AF_UNIX;
++                snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", GPU.ctrl_sock_path);
++                unlink(GPU.ctrl_sock_path);
++                if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0 && listen(fd, 8) == 0) {
++                    chmod(GPU.ctrl_sock_path, 0600);
++                    GPU.ctrl_listen_fd = fd;
++                    GPU.ctrl_watch_id = addWatch(&_glfw.wl.eventLoopData, "gpu-ctrl", fd, POLLIN, 1, on_ctrl_socket_ready, NULL);
++                } else {
++                    close(fd);
++                    GPU.ctrl_sock_path[0] = '\0';
++                }
++            }
++        } else {
++            GPU.ctrl_sock_path[0] = '\0';
++        }
++    }
++}
++
++void
++_glfwWaylandGpuTerminateWayland(void) {
++    if (GPU.pending_ctrl_fd >= 0) {
++        write_all_and_close(GPU.pending_ctrl_fd, "ERR terminating\n");
++        GPU.pending_ctrl_fd = -1;
++    }
++    if (GPU.ctrl_watch_id) {
++        removeWatch(&_glfw.wl.eventLoopData, GPU.ctrl_watch_id);
++        GPU.ctrl_watch_id = 0;
++    }
++    if (GPU.ctrl_listen_fd >= 0) {
++        close(GPU.ctrl_listen_fd);
++        GPU.ctrl_listen_fd = -1;
++    }
++    if (GPU.ctrl_sock_path[0]) {
++        unlink(GPU.ctrl_sock_path);
++        GPU.ctrl_sock_path[0] = '\0';
++    }
++    if (GPU.state_file_path[0]) {
++        unlink(GPU.state_file_path);
++        GPU.state_file_path[0] = '\0';
++    }
++    if (GPU.default_feedback) {
++        zwp_linux_dmabuf_feedback_v1_destroy(GPU.default_feedback);
++        GPU.default_feedback = NULL;
++    }
++    if (GPU.dmabuf) {
++        zwp_linux_dmabuf_v1_destroy(GPU.dmabuf);
++        GPU.dmabuf = NULL;
++    }
++}
++
++void
++_glfwWaylandGpuTerminateGbm(void) {
++    if (GPU.gbm_device && gbm_fns.device_destroy) {
++        gbm_fns.device_destroy(GPU.gbm_device);
++        GPU.gbm_device = NULL;
++    }
++    if (GPU.gbm_fd >= 0) {
++        close(GPU.gbm_fd);
++        GPU.gbm_fd = -1;
++    }
++    if (GPU.gbm_lib) {
++        _glfw_dlclose(GPU.gbm_lib);
++        GPU.gbm_lib = NULL;
++        memset(&gbm_fns, 0, sizeof(gbm_fns));
++    }
++    GPU.initialized = false;
++    GPU.using_gbm = false;
++    GPU.native_wl_display = NULL;
++}
++
++// }}}
++
++// Per-window GBM + dmabuf swapchain {{{
++
++static void
++gbm_destroy_slot_gl(_GLFWwlGbmSlot *slot) {
++    if (slot->gl_fbo && gl_fns.glDeleteFramebuffers) {
++        gl_fns.glDeleteFramebuffers(1, &slot->gl_fbo);
++        slot->gl_fbo = 0;
++    }
++    if (slot->gl_tex && gl_fns.glDeleteTextures) {
++        gl_fns.glDeleteTextures(1, &slot->gl_tex);
++        slot->gl_tex = 0;
++    }
++    if (slot->egl_image && gl_fns.eglDestroyImageKHR && _glfw.egl.display) {
++        gl_fns.eglDestroyImageKHR(_glfw.egl.display, slot->egl_image);
++        slot->egl_image = NULL;
++    }
++    if (slot->dmabuf_fd >= 0) {
++        close(slot->dmabuf_fd);
++        slot->dmabuf_fd = -1;
++    }
++    if (slot->bo && gbm_fns.bo_destroy) {
++        gbm_fns.bo_destroy(slot->bo);
++        slot->bo = NULL;
++    }
++}
++
++typedef struct _GLFWwlGbmBufTag {
++    _GLFWwindow *window;
++    _GLFWwlGbmSlot *slot;
++} _GLFWwlGbmBufTag;
++
++static void
++gbm_tag_release(void *data, struct wl_buffer *wl_buf) {
++    _GLFWwlGbmBufTag *tag = (_GLFWwlGbmBufTag *)data;
++    if (!tag) return;
++    if (tag->slot) {
++        tag->slot->busy = false;
++    } else {
++        if (tag->window) {
++            _GLFWwlGbmWindow *gw = &tag->window->wl.gbm;
++            for (size_t i = 0; i < gw->deferred_count; i++) {
++                if (gw->deferred_buffers[i] == wl_buf) {
++                    gw->deferred_buffers[i] = gw->deferred_buffers[--gw->deferred_count];
++                    break;
++                }
++            }
++        }
++        wl_buffer_destroy(wl_buf);
++        free(tag);
++    }
++}
++
++static const struct wl_buffer_listener gbm_tag_listener = {
++    .release = gbm_tag_release,
++};
++
++static void
++gbm_release_slot(_GLFWwindow *window, _GLFWwlGbmSlot *slot, bool force_destroy) {
++    gbm_destroy_slot_gl(slot);
++    if (slot->wl_buf) {
++        _GLFWwlGbmBufTag *tag = (_GLFWwlGbmBufTag *)wl_buffer_get_user_data(slot->wl_buf);
++        if (!force_destroy && slot->busy && tag && window->wl.gbm.deferred_count < GLFW_WL_GBM_MAX_DEFERRED) {
++            tag->slot = NULL;
++            window->wl.gbm.deferred_buffers[window->wl.gbm.deferred_count++] = slot->wl_buf;
++        } else {
++            wl_buffer_destroy(slot->wl_buf);
++            free(tag);
++        }
++        slot->wl_buf = NULL;
++    }
++    slot->width = slot->height = slot->stride = slot->offset = 0;
++    slot->modifier = 0;
++    slot->busy = false;
++}
++
++static void
++gbm_destroy_window_resources(_GLFWwindow *window) {
++    _GLFWwlGbmWindow *gw = &window->wl.gbm;
++    for (int i = 0; i < GLFW_WL_GBM_NUM_SLOTS; i++) {
++        gbm_release_slot(window, &gw->slots[i], true);
++    }
++    for (size_t i = 0; i < gw->deferred_count; i++) {
++        struct wl_buffer *b = gw->deferred_buffers[i];
++        if (b) {
++            _GLFWwlGbmBufTag *tag = (_GLFWwlGbmBufTag *)wl_buffer_get_user_data(b);
++            wl_buffer_destroy(b);
++            free(tag);
++        }
++    }
++    gw->deferred_count = 0;
++    if (gw->srgb_fbo && gl_fns.glDeleteFramebuffers) {
++        gl_fns.glDeleteFramebuffers(1, &gw->srgb_fbo);
++        gw->srgb_fbo = 0;
++    }
++    if (gw->srgb_rbo && gl_fns.glDeleteRenderbuffers) {
++        gl_fns.glDeleteRenderbuffers(1, &gw->srgb_rbo);
++        gw->srgb_rbo = 0;
++    }
++    gw->width = gw->height = 0;
++    gw->need_realloc = false;
++    gw->active = false;
++}
++
++static void
++gbm_compute_window_fb_size(_GLFWwindow *window, int *out_w, int *out_h) {
++    double scale = _glfwWaylandWindowScale(window);
++    int w = (int)round(window->wl.width * scale);
++    int h = (int)round(window->wl.height * scale);
++    if (w < 1) w = 1;
++    if (h < 1) h = 1;
++    *out_w = w;
++    *out_h = h;
++}
++
++static bool
++gbm_ensure_srgb_fbo(_GLFWwindow *window) {
++    if (!load_gl_helper_procs()) return false;
++    _GLFWwlGbmWindow *gw = &window->wl.gbm;
++    int w = gw->pending_width > 0 ? gw->pending_width : 0;
++    int h = gw->pending_height > 0 ? gw->pending_height : 0;
++    if (w < 1 || h < 1) gbm_compute_window_fb_size(window, &w, &h);
++
++    if (gw->srgb_fbo && gw->srgb_rbo && gw->width == w && gw->height == h && !gw->need_realloc) {
++        return true;
++    }
++
++    GLint prev_draw = 0, prev_read = 0;
++    gl_fns.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
++    gl_fns.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
++
++    if (!gw->srgb_rbo) gl_fns.glGenRenderbuffers(1, &gw->srgb_rbo);
++    if (!gw->srgb_fbo) gl_fns.glGenFramebuffers(1, &gw->srgb_fbo);
++
++    gl_fns.glBindRenderbuffer(GL_RENDERBUFFER, gw->srgb_rbo);
++    gl_fns.glRenderbufferStorage(GL_RENDERBUFFER, GL_SRGB8_ALPHA8, w, h);
++    gl_fns.glBindFramebuffer(GL_FRAMEBUFFER, gw->srgb_fbo);
++    gl_fns.glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, gw->srgb_rbo);
++
++    GLenum status = gl_fns.glCheckFramebufferStatus(GL_FRAMEBUFFER);
++    gl_fns.glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
++    gl_fns.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw);
++
++    if (status != GL_FRAMEBUFFER_COMPLETE) {
++        _glfwInputError(GLFW_PLATFORM_ERROR, "Wayland GBM: sRGB renderbuffer FBO incomplete: 0x%x", status);
++        return false;
++    }
++    gw->width = w;
++    gw->height = h;
++    gw->pending_width = w;
++    gw->pending_height = h;
++    gw->need_realloc = false;
++    return true;
++}
++
++static bool
++gbm_alloc_slot(_GLFWwindow *window, _GLFWwlGbmSlot *slot, uint32_t w, uint32_t h) {
++    if (!GPU.gbm_device || !GPU.dmabuf || !load_gl_helper_procs()) return false;
++    gbm_release_slot(window, slot, false);
++
++    // Request SCANOUT|RENDERING|LINEAR so Intel/Mesa aligns the linear pitch to
++    // 256 bytes; non-aligned linear pitches are truncated when imported by NVIDIA.
++    struct gbm_bo *bo = gbm_fns.bo_create(
++        GPU.gbm_device, w, h, DRM_FORMAT_ARGB8888_LOCAL,
++        GBM_BO_USE_SCANOUT_LOCAL | GBM_BO_USE_RENDERING_LOCAL | GBM_BO_USE_LINEAR_LOCAL);
++    if (!bo) {
++        uint32_t aligned_w = (w + 63u) & ~63u;
++        bo = gbm_fns.bo_create(GPU.gbm_device, aligned_w, h, DRM_FORMAT_ARGB8888_LOCAL, GBM_BO_USE_RENDERING_LOCAL | GBM_BO_USE_LINEAR_LOCAL);
++    }
++    if (!bo) {
++        bo = gbm_fns.bo_create(GPU.gbm_device, w, h, DRM_FORMAT_ARGB8888_LOCAL, GBM_BO_USE_RENDERING_LOCAL);
++    }
++    if (!bo) {
++        _glfwInputError(GLFW_PLATFORM_ERROR, "Wayland GBM: gbm_bo_create(%ux%u) failed", w, h);
++        return false;
++    }
++
++    int nplanes = gbm_fns.bo_get_plane_count ? gbm_fns.bo_get_plane_count(bo) : 1;
++    if (nplanes < 1 || nplanes > 4) nplanes = 1;
++    uint64_t mod = gbm_fns.bo_get_modifier ? gbm_fns.bo_get_modifier(bo) : DRM_FORMAT_MOD_INVALID_LOCAL;
++
++    int fds[4] = {-1, -1, -1, -1};
++    uint32_t strides[4] = {0};
++    uint32_t offsets[4] = {0};
++    for (int p = 0; p < nplanes; p++) {
++        fds[p] = gbm_fns.bo_get_fd_for_plane ? gbm_fns.bo_get_fd_for_plane(bo, p) : gbm_fns.bo_get_fd(bo);
++        strides[p] = gbm_fns.bo_get_stride_for_plane ? gbm_fns.bo_get_stride_for_plane(bo, p) : gbm_fns.bo_get_stride(bo);
++        offsets[p] = gbm_fns.bo_get_offset ? gbm_fns.bo_get_offset(bo, p) : 0;
++        if (fds[p] < 0) {
++            for (int k = 0; k < p; k++) close(fds[k]);
++            gbm_fns.bo_destroy(bo);
++            _glfwInputError(GLFW_PLATFORM_ERROR, "Wayland GBM: failed to export dmabuf fd for plane %d", p);
++            return false;
++        }
++    }
++
++    static const EGLint fd_keys[4] = {
++        EGL_DMA_BUF_PLANE0_FD_EXT, EGL_DMA_BUF_PLANE1_FD_EXT, EGL_DMA_BUF_PLANE2_FD_EXT, EGL_DMA_BUF_PLANE3_FD_EXT};
++    static const EGLint off_keys[4] = {
++        EGL_DMA_BUF_PLANE0_OFFSET_EXT, EGL_DMA_BUF_PLANE1_OFFSET_EXT, EGL_DMA_BUF_PLANE2_OFFSET_EXT, EGL_DMA_BUF_PLANE3_OFFSET_EXT};
++    static const EGLint pitch_keys[4] = {
++        EGL_DMA_BUF_PLANE0_PITCH_EXT, EGL_DMA_BUF_PLANE1_PITCH_EXT, EGL_DMA_BUF_PLANE2_PITCH_EXT, EGL_DMA_BUF_PLANE3_PITCH_EXT};
++    static const EGLint mod_lo_keys[4] = {
++        EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT};
++    static const EGLint mod_hi_keys[4] = {
++        EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, EGL_DMA_BUF_PLANE1_MODIFIER_HI_EXT, EGL_DMA_BUF_PLANE2_MODIFIER_HI_EXT, EGL_DMA_BUF_PLANE3_MODIFIER_HI_EXT};
++
++    EGLint attribs[64];
++    int idx = 0;
++    attribs[idx++] = EGL_WIDTH;
++    attribs[idx++] = (EGLint)w;
++    attribs[idx++] = EGL_HEIGHT;
++    attribs[idx++] = (EGLint)h;
++    attribs[idx++] = EGL_LINUX_DRM_FOURCC_EXT;
++    attribs[idx++] = (EGLint)DRM_FORMAT_ARGB8888_LOCAL;
++    for (int p = 0; p < nplanes; p++) {
++        attribs[idx++] = fd_keys[p];
++        attribs[idx++] = fds[p];
++        attribs[idx++] = off_keys[p];
++        attribs[idx++] = (EGLint)offsets[p];
++        attribs[idx++] = pitch_keys[p];
++        attribs[idx++] = (EGLint)strides[p];
++        if (mod != DRM_FORMAT_MOD_INVALID_LOCAL) {
++            attribs[idx++] = mod_lo_keys[p];
++            attribs[idx++] = (EGLint)(mod & 0xffffffffu);
++            attribs[idx++] = mod_hi_keys[p];
++            attribs[idx++] = (EGLint)(mod >> 32);
++        }
++    }
++    attribs[idx++] = EGL_NONE;
++
++    EGLImageKHR_local img = gl_fns.eglCreateImageKHR(_glfw.egl.display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attribs);
++    if (!img) {
++        for (int p = 0; p < nplanes; p++) close(fds[p]);
++        gbm_fns.bo_destroy(bo);
++        _glfwInputError(GLFW_PLATFORM_ERROR, "Wayland GBM: eglCreateImageKHR failed (0x%x)", eglGetError());
++        return false;
++    }
++
++    GLint prev_draw = 0, prev_read = 0;
++    gl_fns.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
++    gl_fns.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
++
++    GLuint tex = 0, fbo = 0;
++    gl_fns.glGenTextures(1, &tex);
++    gl_fns.glBindTexture(GL_TEXTURE_2D, tex);
++    gl_fns.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    gl_fns.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    gl_fns.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++    gl_fns.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++    gl_fns.glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, img);
++
++    gl_fns.glGenFramebuffers(1, &fbo);
++    gl_fns.glBindFramebuffer(GL_FRAMEBUFFER, fbo);
++    gl_fns.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
++    GLenum status = gl_fns.glCheckFramebufferStatus(GL_FRAMEBUFFER);
++    gl_fns.glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
++    gl_fns.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw);
++
++    if (status != GL_FRAMEBUFFER_COMPLETE) {
++        gl_fns.glDeleteFramebuffers(1, &fbo);
++        gl_fns.glDeleteTextures(1, &tex);
++        gl_fns.eglDestroyImageKHR(_glfw.egl.display, img);
++        for (int p = 0; p < nplanes; p++) close(fds[p]);
++        gbm_fns.bo_destroy(bo);
++        _glfwInputError(GLFW_PLATFORM_ERROR, "Wayland GBM: dmabuf FBO incomplete (0x%x)", status);
++        return false;
++    }
++
++    struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(GPU.dmabuf);
++    uint32_t mod_hi = (mod == DRM_FORMAT_MOD_INVALID_LOCAL) ? 0u : (uint32_t)(mod >> 32);
++    uint32_t mod_lo = (mod == DRM_FORMAT_MOD_INVALID_LOCAL) ? 0u : (uint32_t)(mod & 0xffffffffu);
++    for (int p = 0; p < nplanes; p++) {
++        zwp_linux_buffer_params_v1_add(params, fds[p], (uint32_t)p, offsets[p], strides[p], mod_hi, mod_lo);
++    }
++    struct wl_buffer *wl_buf = zwp_linux_buffer_params_v1_create_immed(params, (int32_t)w, (int32_t)h, DRM_FORMAT_ARGB8888_LOCAL, 0);
++    zwp_linux_buffer_params_v1_destroy(params);
++
++    // Extra plane fds (>0) are duplicated into EGLImage and Wayland socket; keep plane 0 fd until slot teardown
++    for (int p = 1; p < nplanes; p++) close(fds[p]);
++
++    if (!wl_buf) {
++        gl_fns.glDeleteFramebuffers(1, &fbo);
++        gl_fns.glDeleteTextures(1, &tex);
++        gl_fns.eglDestroyImageKHR(_glfw.egl.display, img);
++        close(fds[0]);
++        gbm_fns.bo_destroy(bo);
++        _glfwInputError(GLFW_PLATFORM_ERROR, "Wayland GBM: zwp_linux_buffer_params_v1_create_immed failed");
++        return false;
++    }
++
++    _GLFWwlGbmBufTag *tag = calloc(1, sizeof(*tag));
++    if (!tag) {
++        wl_buffer_destroy(wl_buf);
++        gl_fns.glDeleteFramebuffers(1, &fbo);
++        gl_fns.glDeleteTextures(1, &tex);
++        gl_fns.eglDestroyImageKHR(_glfw.egl.display, img);
++        close(fds[0]);
++        gbm_fns.bo_destroy(bo);
++        return false;
++    }
++    tag->window = window;
++    tag->slot = slot;
++    wl_buffer_add_listener(wl_buf, &gbm_tag_listener, tag);
++
++    slot->bo = bo;
++    slot->dmabuf_fd = fds[0];
++    slot->width = w;
++    slot->height = h;
++    slot->stride = strides[0];
++    slot->offset = offsets[0];
++    slot->modifier = mod;
++    slot->egl_image = img;
++    slot->gl_tex = tex;
++    slot->gl_fbo = fbo;
++    slot->wl_buf = wl_buf;
++    slot->busy = false;
++    return true;
++}
++
++static void
++makeContextCurrentWaylandGbm(_GLFWwindow *window) {
++    if (window) {
++        if (!eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, window->context.egl.handle)) {
++            _glfwInputError(GLFW_PLATFORM_ERROR, "Wayland GBM: eglMakeCurrent failed (0x%x)", eglGetError());
++            return;
++        }
++        _glfwPlatformSetTls(&_glfw.contextSlot, window);
++        if (gbm_ensure_srgb_fbo(window) && gl_fns.glBindFramebuffer) {
++            gl_fns.glBindFramebuffer(GL_FRAMEBUFFER, window->wl.gbm.srgb_fbo);
++        }
++    } else {
++        eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++        _glfwPlatformSetTls(&_glfw.contextSlot, NULL);
++    }
++}
++
++static void
++swapBuffersWaylandGbm(_GLFWwindow *window) {
++    if (window != _glfwPlatformGetTls(&_glfw.contextSlot)) {
++        _glfwInputError(GLFW_PLATFORM_ERROR, "Wayland GBM: context must be current when swapping buffers");
++        return;
++    }
++    if (!window->wl.surface || !gbm_ensure_srgb_fbo(window)) return;
++
++    _GLFWwlGbmWindow *gw = &window->wl.gbm;
++    uint32_t w = (uint32_t)gw->width;
++    uint32_t h = (uint32_t)gw->height;
++
++    // Pick a free slot, preferring one already sized to (w, h)
++    int chosen = -1;
++    for (int attempt = 0; attempt < 3 && chosen < 0; attempt++) {
++        for (int i = 0; i < GLFW_WL_GBM_NUM_SLOTS; i++) {
++            if (!gw->slots[i].busy && gw->slots[i].wl_buf && gw->slots[i].width == w && gw->slots[i].height == h) {
++                chosen = i;
++                break;
++            }
++        }
++        if (chosen < 0) {
++            for (int i = 0; i < GLFW_WL_GBM_NUM_SLOTS; i++) {
++                if (!gw->slots[i].busy) {
++                    chosen = i;
++                    break;
++                }
++            }
++        }
++        if (chosen < 0 && attempt < 2) {
++            wl_display_flush(_glfw.wl.display);
++            wl_display_dispatch_pending(_glfw.wl.display);
++            if (attempt == 1) {
++                struct pollfd pfd = {.fd = wl_display_get_fd(_glfw.wl.display), .events = POLLIN};
++                if (poll(&pfd, 1, 16) > 0 && (pfd.revents & POLLIN)) {
++                    wl_display_dispatch(_glfw.wl.display);
++                }
++            }
++        }
++    }
++    if (chosen < 0) chosen = 0;
++
++    _GLFWwlGbmSlot *slot = &gw->slots[chosen];
++    if (!slot->wl_buf || slot->width != w || slot->height != h) {
++        if (!gbm_alloc_slot(window, slot, w, h)) return;
++    }
++
++    // Blit sRGB renderbuffer -> linear dmabuf with Y-flip and sRGB/scissor disabled
++    GLint prev_read = 0, prev_draw = 0;
++    gl_fns.glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
++    gl_fns.glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
++    GLboolean_local was_srgb = gl_fns.glIsEnabled(GL_FRAMEBUFFER_SRGB);
++    GLboolean_local was_scissor = gl_fns.glIsEnabled(GL_SCISSOR_TEST);
++    if (was_srgb) gl_fns.glDisable(GL_FRAMEBUFFER_SRGB);
++    if (was_scissor) gl_fns.glDisable(GL_SCISSOR_TEST);
++
++    gl_fns.glBindFramebuffer(GL_READ_FRAMEBUFFER, gw->srgb_fbo);
++    gl_fns.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, slot->gl_fbo);
++    gl_fns.glBlitFramebuffer(0, 0, (GLint)w, (GLint)h, 0, (GLint)h, (GLint)w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++
++    if (was_srgb) gl_fns.glEnable(GL_FRAMEBUFFER_SRGB);
++    if (was_scissor) gl_fns.glEnable(GL_SCISSOR_TEST);
++    gl_fns.glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
++    gl_fns.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw);
++    gl_fns.glFlush();
++
++    slot->busy = true;
++    wl_surface_attach(window->wl.surface, slot->wl_buf, 0, 0);
++    wl_surface_damage_buffer(window->wl.surface, 0, 0, (int32_t)w, (int32_t)h);
++    window->wl.waiting_for_swap_to_commit = false;
++    wl_surface_commit(window->wl.surface);
++    wl_display_flush(_glfw.wl.display);
++}
++
++static void
++swapIntervalWaylandGbm(int interval UNUSED) {
++    // Frame pacing on Wayland uses wl_surface.frame callbacks.
++}
++
++static void
++destroyContextWaylandGbm(_GLFWwindow *window) {
++    if (window->context.egl.handle && _glfw.egl.display) {
++        _GLFWwindow *prev = _glfwPlatformGetTls(&_glfw.contextSlot);
++        if (prev != window) {
++            eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, window->context.egl.handle);
++        }
++        gbm_destroy_window_resources(window);
++        if (prev != window) {
++            if (prev && prev->context.egl.handle) {
++                eglMakeCurrent(_glfw.egl.display, prev->context.egl.surface, prev->context.egl.surface, prev->context.egl.handle);
++            } else {
++                eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++            }
++        } else {
++            eglMakeCurrent(_glfw.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++            _glfwPlatformSetTls(&_glfw.contextSlot, NULL);
++        }
++    } else {
++        gbm_destroy_window_resources(window);
++    }
++    _glfwDestroyContextEGL(window);
++}
++
++void
++_glfwWaylandGbmResizeWindow(_GLFWwindow *window, int width, int height) {
++    if (!window) return;
++    if (width < 1) width = 1;
++    if (height < 1) height = 1;
++    window->wl.gbm.pending_width = width;
++    window->wl.gbm.pending_height = height;
++    window->wl.gbm.need_realloc = true;
++}
++
++static bool
++create_gbm_context_for_window(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, const _GLFWfbconfig *fbconfig) {
++    for (int i = 0; i < GLFW_WL_GBM_NUM_SLOTS; i++) {
++        memset(&window->wl.gbm.slots[i], 0, sizeof(window->wl.gbm.slots[i]));
++        window->wl.gbm.slots[i].dmabuf_fd = -1;
++    }
++    window->wl.gbm.deferred_count = 0;
++    window->wl.gbm.srgb_fbo = 0;
++    window->wl.gbm.srgb_rbo = 0;
++    window->wl.gbm.width = window->wl.gbm.height = 0;
++    gbm_compute_window_fb_size(window, &window->wl.gbm.pending_width, &window->wl.gbm.pending_height);
++    window->wl.gbm.need_realloc = true;
++
++    if (!_glfwCreateContextEGLForWindow(window, ctxconfig, fbconfig, false)) return false;
++
++    window->context.makeCurrent = makeContextCurrentWaylandGbm;
++    window->context.swapBuffers = swapBuffersWaylandGbm;
++    window->context.swapInterval = swapIntervalWaylandGbm;
++    window->context.destroy = destroyContextWaylandGbm;
++    window->wl.gbm.active = true;
++    return true;
++}
++
++// }}}
++
++// Backend initialization and runtime GPU switching {{{
++
++static bool
++init_gbm_backend(const char *render_node, char *err_buf, size_t err_sz) {
++    if (!GPU.dmabuf) {
++        if (err_buf) snprintf(err_buf, err_sz, "compositor lacks zwp_linux_dmabuf_v1");
++        return false;
++    }
++    if (!load_gbm_library()) {
++        if (err_buf) snprintf(err_buf, err_sz, "failed to load libgbm.so.1");
++        return false;
++    }
++    if (!_glfwLoadEGLLibrary()) {
++        if (err_buf) snprintf(err_buf, err_sz, "failed to load libEGL");
++        return false;
++    }
++    int fd = open(render_node, O_RDWR | O_CLOEXEC);
++    if (fd < 0) {
++        if (err_buf) snprintf(err_buf, err_sz, "open(%s) failed: %s", render_node, strerror(errno));
++        return false;
++    }
++    struct gbm_device *gbm = gbm_fns.create_device(fd);
++    if (!gbm) {
++        close(fd);
++        if (err_buf) snprintf(err_buf, err_sz, "gbm_create_device(%s) failed", render_node);
++        return false;
++    }
++    if (!_glfwInitEGLDisplay(EGL_PLATFORM_GBM_KHR, gbm, NULL)) {
++        gbm_fns.device_destroy(gbm);
++        close(fd);
++        if (err_buf) snprintf(err_buf, err_sz, "eglInitialize(GBM, %s) failed", render_node);
++        return false;
++    }
++
++    GPU.using_gbm = true;
++    GPU.gbm_fd = fd;
++    GPU.gbm_device = gbm;
++    struct stat st;
++    GPU.active_dev = (stat(render_node, &st) == 0) ? st.st_rdev : 0;
++    snprintf(GPU.active_render_node, sizeof(GPU.active_render_node), "%s", render_node);
++    GPU.initialized = true;
++    return true;
++}
++
++static bool
++init_native_wayland_backend(char *err_buf, size_t err_sz) {
++    if (!_glfwLoadEGLLibrary()) {
++        if (err_buf) snprintf(err_buf, err_sz, "failed to load libEGL");
++        return false;
++    }
++    EGLDisplay dpy = (EGLDisplay)GPU.native_wl_display;
++    if (dpy != EGL_NO_DISPLAY) {
++        if (!_glfwInitExistingEGLDisplay(dpy, EGL_PLATFORM_WAYLAND_EXT)) {
++            if (err_buf) snprintf(err_buf, err_sz, "eglInitialize(native Wayland) failed");
++            return false;
++        }
++    } else {
++        EGLint *attribs = NULL;
++        EGLenum platform = _glfwPlatformGetEGLPlatform(&attribs);
++        bool ok = _glfwInitEGLDisplay(platform, _glfwPlatformGetEGLNativeDisplay(), attribs);
++        free(attribs);
++        if (!ok) {
++            if (err_buf) snprintf(err_buf, err_sz, "eglInitialize(Wayland) failed");
++            return false;
++        }
++        GPU.native_wl_display = _glfw.egl.display;
++    }
++
++    GPU.using_gbm = false;
++    char node[128] = {0};
++    dev_t dev = 0;
++    if (query_egl_display_render_node(_glfw.egl.display, node, sizeof(node), &dev)) {
++        GPU.active_dev = dev;
++        GPU.native_wl_dev = dev;
++        snprintf(GPU.active_render_node, sizeof(GPU.active_render_node), "%s", node);
++    } else if (GPU.has_dmabuf_main_device && resolve_dev_to_render_node(GPU.dmabuf_main_device, node, sizeof(node), &dev)) {
++        GPU.active_dev = dev;
++        GPU.native_wl_dev = dev;
++        snprintf(GPU.active_render_node, sizeof(GPU.active_render_node), "%s", node);
++    } else {
++        GPU.active_dev = GPU.native_wl_dev;
++        snprintf(GPU.active_render_node, sizeof(GPU.active_render_node), "%s", "native");
++    }
++    GPU.initialized = true;
++    return true;
++}
++
++static bool
++ensure_initial_backend(void) {
++    if (GPU.initialized && _glfw.egl.display != EGL_NO_DISPLAY) return true;
++
++    const char *env_node = getenv("KITTY_RENDER_DRM_DEVICE");
++    if (env_node && env_node[0]) {
++        char node[128];
++        if (resolve_path_to_render_node(env_node, node, sizeof(node), NULL)) {
++            if (init_gbm_backend(node, NULL, 0)) return true;
++        }
++    }
++
++    // When starting on a non-NVIDIA primary GPU (e.g. Intel iGPU while an NVIDIA
++    // GPU is parked/passed through), use GBM so libglvnd's wl_display slot stays
++    // unbound until the NVIDIA GPU returns.
++    if (GPU.has_dmabuf_main_device && GPU.dmabuf && !is_nvidia_dev(GPU.dmabuf_main_device) && has_nvidia_pci_gpu()) {
++        char node[128];
++        if (resolve_dev_to_render_node(GPU.dmabuf_main_device, node, sizeof(node), NULL)) {
++            if (init_gbm_backend(node, NULL, 0)) return true;
++        }
++    }
++
++    return init_native_wayland_backend(NULL, 0);
++}
++
++bool
++_glfwWaylandAttachContext(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, const _GLFWfbconfig *fbconfig) {
++    window->saved_ctxconfig = *ctxconfig;
++    window->saved_ctxconfig.share = NULL;
++    window->saved_fbconfig = *fbconfig;
++
++    if (!ensure_initial_backend()) return false;
++
++    if (GPU.using_gbm) {
++        if (window->wl.native) {
++            wl_egl_window_destroy(window->wl.native);
++            window->wl.native = NULL;
++        }
++        return create_gbm_context_for_window(window, ctxconfig, fbconfig);
++    }
++
++    if (!window->wl.native) {
++        int w, h;
++        gbm_compute_window_fb_size(window, &w, &h);
++        window->wl.native = wl_egl_window_create(window->wl.surface, w, h);
++        if (!window->wl.native) return false;
++    }
++    return _glfwCreateContextEGLForWindow(window, ctxconfig, fbconfig, true);
++}
++
++static bool
++resolve_switch_target(const char *target, bool *want_gbm, char *render_node, size_t render_node_sz, dev_t *out_dev, char *err_buf, size_t err_sz) {
++    if (!target || !target[0]) {
++        snprintf(err_buf, err_sz, "empty target");
++        return false;
++    }
++    if (strcmp(target, "default") == 0 || strcmp(target, "native") == 0) {
++        *want_gbm = false;
++        render_node[0] = '\0';
++        *out_dev = GPU.native_wl_dev;
++        return true;
++    }
++
++    dev_t dev = 0;
++    if (strcmp(target, "auto") == 0) {
++        if (!GPU.has_dmabuf_main_device) {
++            snprintf(err_buf, err_sz, "no compositor dmabuf main_device available");
++            return false;
++        }
++        if (!resolve_dev_to_render_node(GPU.dmabuf_main_device, render_node, render_node_sz, &dev)) {
++            snprintf(err_buf, err_sz, "cannot resolve main_device %u:%u", major(GPU.dmabuf_main_device), minor(GPU.dmabuf_main_device));
++            return false;
++        }
++    } else {
++        if (!resolve_path_to_render_node(target, render_node, render_node_sz, &dev)) {
++            snprintf(err_buf, err_sz, "invalid DRM device path: %s", target);
++            return false;
++        }
++    }
++
++    *out_dev = dev;
++    if (GPU.native_wl_dev != 0 && dev == GPU.native_wl_dev) {
++        *want_gbm = false;
++    } else if (GPU.native_wl_dev == 0 && is_nvidia_dev(dev) && GPU.has_dmabuf_main_device && GPU.dmabuf_main_device == dev) {
++        *want_gbm = false;
++    } else {
++        *want_gbm = true;
++    }
++    return true;
++}
++
++static void
++teardown_all_window_contexts_and_display(void) {
++    for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) {
++        if (w->context.client == GLFW_NO_API) continue;
++        if (w->context.destroy) w->context.destroy(w);
++        if (w->wl.native) {
++            wl_egl_window_destroy(w->wl.native);
++            w->wl.native = NULL;
++        }
++    }
++    _glfwPlatformSetTls(&_glfw.contextSlot, NULL);
++    _glfwTerminateEGLDisplay();
++    if (GPU.gbm_device && gbm_fns.device_destroy) {
++        gbm_fns.device_destroy(GPU.gbm_device);
++        GPU.gbm_device = NULL;
++    }
++    if (GPU.gbm_fd >= 0) {
++        close(GPU.gbm_fd);
++        GPU.gbm_fd = -1;
++    }
++    if (_glfw.wl.display) wl_display_roundtrip(_glfw.wl.display);
++}
++
++static bool
++recreate_all_window_contexts(bool use_gbm, char *err_buf, size_t err_sz) {
++    _GLFWwindow *first = NULL;
++    for (_GLFWwindow *w = _glfw.windowListHead; w; w = w->next) {
++        if (w->context.client == GLFW_NO_API) continue;
++        _GLFWctxconfig cc = w->saved_ctxconfig;
++        cc.share = first;
++        bool ok = false;
++        if (use_gbm) {
++            ok = create_gbm_context_for_window(w, &cc, &w->saved_fbconfig);
++        } else {
++            int fb_w, fb_h;
++            gbm_compute_window_fb_size(w, &fb_w, &fb_h);
++            w->wl.native = wl_egl_window_create(w->wl.surface, fb_w, fb_h);
++            if (!w->wl.native) {
++                if (err_buf) snprintf(err_buf, err_sz, "wl_egl_window_create failed");
++                return false;
++            }
++            ok = _glfwCreateContextEGLForWindow(w, &cc, &w->saved_fbconfig, true);
++        }
++        if (!ok) {
++            if (err_buf) snprintf(err_buf, err_sz, "failed to recreate context for window %llu", (unsigned long long)w->id);
++            return false;
++        }
++        if (!first) first = w;
++    }
++    return true;
++}
++
++void
++_glfwWaylandGpuUpdateGLInfo(const char *vendor, const char *renderer) {
++    snprintf(GPU.active_gl_vendor, sizeof(GPU.active_gl_vendor), "%s", vendor ? vendor : "");
++    snprintf(GPU.active_gl_renderer, sizeof(GPU.active_gl_renderer), "%s", renderer ? renderer : "");
++    write_state_file();
++}
++
++// Public GLFW APIs called by kitty {{{
++
++GLFWAPI unsigned int
++glfwWaylandGetDefaultFramebuffer(GLFWwindow *handle) {
++    _GLFWwindow *window = (_GLFWwindow *)handle;
++    if (!window || !GPU.using_gbm || !window->wl.gbm.active) return 0;
++    if (_glfwPlatformGetTls(&_glfw.contextSlot) == window) {
++        gbm_ensure_srgb_fbo(window);
++    }
++    return window->wl.gbm.srgb_fbo;
++}
++
++GLFWAPI bool
++glfwWaylandHasPendingGpuSwitch(char *target_buf, size_t target_buf_sz) {
++    if (!GPU.pending_switch) return false;
++    GPU.pending_switch = false;
++    if (target_buf && target_buf_sz > 0) {
++        snprintf(target_buf, target_buf_sz, "%s", GPU.pending_target);
++    }
++    GPU.pending_target[0] = '\0';
++    return true;
++}
++
++GLFWAPI bool
++glfwWaylandGpuSwitchIsNoop(const char *target) {
++    bool want_gbm = false;
++    char node[128] = {0};
++    dev_t dev = 0;
++    char err[128] = {0};
++    if (!resolve_switch_target(target, &want_gbm, node, sizeof(node), &dev, err, sizeof(err))) return false;
++    if (!want_gbm && !GPU.using_gbm) return true;
++    if (want_gbm && GPU.using_gbm && dev != 0 && dev == GPU.active_dev) return true;
++    return false;
++}
++
++GLFWAPI bool
++glfwWaylandSwitchGpu(const char *target, char *err_buf, size_t err_buf_sz) {
++    bool want_gbm = false;
++    char target_node[128] = {0};
++    dev_t target_dev = 0;
++    char local_err[256] = {0};
++
++    if (!resolve_switch_target(target, &want_gbm, target_node, sizeof(target_node), &target_dev, local_err, sizeof(local_err))) {
++        if (err_buf && err_buf_sz) snprintf(err_buf, err_buf_sz, "%s", local_err);
++        return false;
++    }
++
++    bool prev_gbm = GPU.using_gbm;
++    char prev_node[128];
++    snprintf(prev_node, sizeof(prev_node), "%s", GPU.active_render_node);
++
++    teardown_all_window_contexts_and_display();
++
++    bool ok = false;
++    if (want_gbm) {
++        ok = init_gbm_backend(target_node, local_err, sizeof(local_err));
++    } else {
++        ok = init_native_wayland_backend(local_err, sizeof(local_err));
++    }
++    if (ok) {
++        ok = recreate_all_window_contexts(want_gbm, local_err, sizeof(local_err));
++    }
++
++    if (!ok) {
++        // Roll back to previous backend so kitty remains alive
++        teardown_all_window_contexts_and_display();
++        bool rb_ok = prev_gbm ? init_gbm_backend(prev_node, NULL, 0) : init_native_wayland_backend(NULL, 0);
++        if (rb_ok) recreate_all_window_contexts(prev_gbm, NULL, 0);
++        if (err_buf && err_buf_sz) snprintf(err_buf, err_buf_sz, "%s", local_err[0] ? local_err : "GPU switch failed");
++        return false;
++    }
++
++    if (err_buf && err_buf_sz) err_buf[0] = '\0';
++    return true;
++}
++
++GLFWAPI void
++glfwWaylandFinishGpuSwitch(bool ok, const char *gl_vendor, const char *gl_renderer, const char *err_msg) {
++    if (gl_vendor || gl_renderer) {
++        _glfwWaylandGpuUpdateGLInfo(gl_vendor, gl_renderer);
++    } else {
++        write_state_file();
++    }
++    if (ok && _glfw.wl.display) {
++        if (GPU.pending_ctrl_fd >= 0) {
++            wl_display_roundtrip(_glfw.wl.display);
++        } else {
++            wl_display_flush(_glfw.wl.display);
++        }
++    }
++    if (GPU.pending_ctrl_fd >= 0) {
++        char reply[768];
++        if (ok) {
++            format_status_line(reply, sizeof(reply), "OK");
++        } else {
++            snprintf(reply, sizeof(reply), "ERR %s\n", (err_msg && err_msg[0]) ? err_msg : "switch failed");
++        }
++        write_all_and_close(GPU.pending_ctrl_fd, reply);
++        GPU.pending_ctrl_fd = -1;
++    }
++}
++
++// }}}
+diff --git a/glfw/wl_gpu_switch.h b/glfw/wl_gpu_switch.h
+new file mode 100644
+index 0000000..8fe9350
+--- /dev/null
++++ b/glfw/wl_gpu_switch.h
+@@ -0,0 +1,94 @@
++/*
++ * wl_gpu_switch.h
++ * Runtime Wayland GPU switching (native wl_egl_window <-> GBM + zwp_linux_dmabuf_v1).
++ *
++ * Distributed under terms of the GPL3 license.
++ */
++
++#pragma once
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <sys/types.h>
++
++struct _GLFWwindow;
++struct _GLFWctxconfig;
++struct _GLFWfbconfig;
++struct wl_registry;
++struct wl_buffer;
++struct gbm_device;
++struct gbm_bo;
++struct zwp_linux_dmabuf_v1;
++struct zwp_linux_dmabuf_feedback_v1;
++
++#define GLFW_WL_GBM_NUM_SLOTS 3
++#define GLFW_WL_GBM_MAX_DEFERRED 16
++
++typedef struct _GLFWwlGbmSlot {
++    struct gbm_bo *bo;
++    int dmabuf_fd;
++    uint32_t width, height, stride, offset;
++    uint64_t modifier;
++    void *egl_image;
++    unsigned int gl_tex;
++    unsigned int gl_fbo;
++    struct wl_buffer *wl_buf;
++    bool busy;
++} _GLFWwlGbmSlot;
++
++typedef struct _GLFWwlGbmWindow {
++    bool active;
++    int width, height;
++    int pending_width, pending_height;
++    bool need_realloc;
++    unsigned int srgb_rbo;
++    unsigned int srgb_fbo;
++    _GLFWwlGbmSlot slots[GLFW_WL_GBM_NUM_SLOTS];
++    struct wl_buffer *deferred_buffers[GLFW_WL_GBM_MAX_DEFERRED];
++    size_t deferred_count;
++} _GLFWwlGbmWindow;
++
++typedef struct _GLFWwlGpuState {
++    bool initialized;
++    bool using_gbm;
++    bool auto_follow;
++
++    struct zwp_linux_dmabuf_v1 *dmabuf;
++    uint32_t dmabuf_version;
++    struct zwp_linux_dmabuf_feedback_v1 *default_feedback;
++    dev_t dmabuf_main_device;
++    dev_t dmabuf_pending_main_device;
++    bool has_dmabuf_main_device;
++
++    void *gbm_lib;
++    int gbm_fd;
++    struct gbm_device *gbm_device;
++
++    void *native_wl_display;
++    dev_t native_wl_dev;
++
++    dev_t active_dev;
++    char active_render_node[128];
++    char active_gl_vendor[128];
++    char active_gl_renderer[256];
++
++    // Control socket and state file
++    int ctrl_listen_fd;
++    unsigned long long ctrl_watch_id;
++    int pending_ctrl_fd;
++    char ctrl_sock_path[256];
++    char state_file_path[256];
++
++    // Pending GPU switch (processed cleanly outside Wayland dispatch)
++    bool pending_switch;
++    char pending_target[128];
++} _GLFWwlGpuState;
++
++void _glfwWaylandGpuBindDmabuf(struct wl_registry *registry, uint32_t name, uint32_t version);
++void _glfwWaylandGpuInit(void);
++void _glfwWaylandGpuTerminateWayland(void);
++void _glfwWaylandGpuTerminateGbm(void);
++bool _glfwWaylandAttachContext(struct _GLFWwindow *window, const struct _GLFWctxconfig *ctxconfig, const struct _GLFWfbconfig *fbconfig);
++void _glfwWaylandGbmResizeWindow(struct _GLFWwindow *window, int width, int height);
++void _glfwWaylandGpuUpdateGLInfo(const char *vendor, const char *renderer);
+diff --git a/glfw/wl_init.c b/glfw/wl_init.c
+index 8209c63..cdfc48d 100644
+--- a/glfw/wl_init.c
++++ b/glfw/wl_init.c
+@@ -887,6 +887,8 @@ registryHandleGlobal(void *data UNUSED, struct wl_registry *registry, uint32_t n
+         _glfw.wl.virtual_pointer_manager = wl_registry_bind(registry, name, &zwlr_virtual_pointer_manager_v1_interface, 1);
+     } else if (is(zwp_virtual_keyboard_manager_v1)) {
+         _glfw.wl.virtual_keyboard_manager = wl_registry_bind(registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
++    } else if (is(zwp_linux_dmabuf_v1)) {
++        _glfwWaylandGpuBindDmabuf(registry, name, version);
+     }
+ #undef is
+ }
+@@ -1063,6 +1065,7 @@ _glfwPlatformInit(bool *supports_window_occlusion) {
+ 
+     // Sync so we got all initial output events
+     wl_display_roundtrip(_glfw.wl.display);
++    _glfwWaylandGpuInit();
+ 
+     for (i = 0; i < _glfw.monitorCount; ++i) {
+         monitor = _glfw.monitors[i];
+@@ -1161,6 +1164,7 @@ _glfwPlatformTerminate(void) {
+     if (_glfw.wl.keyboard_shortcuts_inhibit_manager) zwp_keyboard_shortcuts_inhibit_manager_v1_destroy(_glfw.wl.keyboard_shortcuts_inhibit_manager);
+     if (_glfw.wl.pointer_gesture_hold) zwp_pointer_gesture_hold_v1_destroy(_glfw.wl.pointer_gesture_hold);
+     if (_glfw.wl.pointer_gestures) zwp_pointer_gestures_v1_release(_glfw.wl.pointer_gestures);
++    _glfwWaylandGpuTerminateWayland();
+ 
+     if (_glfw.wl.registry) wl_registry_destroy(_glfw.wl.registry);
+     // Call eglTerminate before disconnecting from the display: eglTerminate
+@@ -1173,6 +1177,7 @@ _glfwPlatformTerminate(void) {
+         eglTerminate(_glfw.egl.display);
+         _glfw.egl.display = EGL_NO_DISPLAY;
+     }
++    _glfwWaylandGpuTerminateGbm();
+     if (_glfw.wl.display) {
+         wl_display_flush(_glfw.wl.display);
+         wl_display_disconnect(_glfw.wl.display);
+diff --git a/glfw/wl_platform.h b/glfw/wl_platform.h
+index 6bef7e6..44ec43c 100644
+--- a/glfw/wl_platform.h
++++ b/glfw/wl_platform.h
+@@ -50,8 +50,10 @@ typedef VkBool32(APIENTRY *PFN_vkGetPhysicalDeviceWaylandPresentationSupportKHR)
+ #include "backend_utils.h"
+ #include "xkb_glfw.h"
+ #include "wl_cursors.h"
++#include "wl_gpu_switch.h"
+ 
+ #include "wayland-xdg-shell-client-protocol.h"
++#include "wayland-linux-dmabuf-v1-client-protocol.h"
+ #include "wayland-xdg-decoration-unstable-v1-client-protocol.h"
+ #include "wayland-relative-pointer-unstable-v1-client-protocol.h"
+ #include "wayland-pointer-constraints-unstable-v1-client-protocol.h"
+@@ -180,6 +182,7 @@ typedef struct _GLFWwindowWayland {
+     struct wl_surface *surface;
+     bool waiting_for_swap_to_commit;
+     struct wl_egl_window *native;
++    _GLFWwlGbmWindow gbm;
+     struct wl_callback *callback;
+ 
+     struct {
+@@ -475,6 +478,7 @@ typedef struct _GLFWlibraryWayland {
+ 
+     bool has_preferred_buffer_scale;
+     char *compositor_name;
++    _GLFWwlGpuState gpu;
+ 
+     // Drag source state
+     struct {
+diff --git a/glfw/wl_window.c b/glfw/wl_window.c
+index c943dd6..924be9a 100644
+--- a/glfw/wl_window.c
++++ b/glfw/wl_window.c
+@@ -418,7 +418,11 @@ resizeFramebuffer(_GLFWwindow *window) {
+         window->wl.width,
+         window->wl.height,
+         scale);
+-    wl_egl_window_resize(window->wl.native, scaled_width, scaled_height, 0, 0);
++    if (window->wl.native) {
++        wl_egl_window_resize(window->wl.native, scaled_width, scaled_height, 0, 0);
++    } else if (_glfw.wl.gpu.using_gbm) {
++        _glfwWaylandGbmResizeWindow(window, scaled_width, scaled_height);
++    }
+     update_regions(window);
+     wait_for_swap_to_commit(window);
+     if (ctx_changed) glfwMakeContextCurrent(ctx);
+@@ -728,8 +732,7 @@ create_surface(_GLFWwindow *window, const _GLFWwndconfig *wndconfig) {
+     }
+ 
+     debug("Creating window %llu at size: %dx%d and scale %d\n", window->id, wndconfig->width, wndconfig->height, scale);
+-    window->wl.native = wl_egl_window_create(window->wl.surface, wndconfig->width * scale, wndconfig->height * scale);
+-    if (!window->wl.native) return false;
++    window->wl.native = NULL;
+ 
+     window->wl.width = wndconfig->width;
+     window->wl.height = wndconfig->height;
+@@ -1548,8 +1551,7 @@ _glfwLoadCursor(GLFWCursorShape shape, struct wl_cursor_theme *theme) {
+ static bool
+ attach_opengl_context_to_window(_GLFWwindow *window, const _GLFWctxconfig *ctxconfig, const _GLFWfbconfig *fbconfig) {
+     if (ctxconfig->source == GLFW_EGL_CONTEXT_API || ctxconfig->source == GLFW_NATIVE_CONTEXT_API) {
+-        if (!_glfwInitEGL()) return false;
+-        if (!_glfwCreateContextEGL(window, ctxconfig, fbconfig)) return false;
++        if (!_glfwWaylandAttachContext(window, ctxconfig, fbconfig)) return false;
+     } else if (ctxconfig->source == GLFW_OSMESA_CONTEXT_API) {
+         if (!_glfwInitOSMesa()) return false;
+         if (!_glfwCreateContextOSMesa(window, ctxconfig, fbconfig)) return false;
+diff --git a/kitty/child-monitor.c b/kitty/child-monitor.c
+index 1b24da1..01265e4 100644
+--- a/kitty/child-monitor.c
++++ b/kitty/child-monitor.c
+@@ -1187,6 +1187,24 @@ no_render_frame_received_recently(OSWindow *w, monotonic_t now, monotonic_t max_
+     return ans;
+ }
+ 
++bool
++render_os_window_force(OSWindow *w, monotonic_t now) {
++    if (!w->num_tabs || !w->fonts_data || !glfwAreSwapsAllowed(w->handle)) return false;
++    w->render_calls++;
++    make_os_window_context_current(w);
++    if (w->viewport_size_dirty) {
++        set_gpu_viewport(w->viewport_width, w->viewport_height);
++        w->viewport_size_dirty = false;
++    }
++    unsigned int active_window_id = 0, num_visible_windows = 0;
++    bool all_windows_have_same_bg = false;
++    color_type active_window_bg = 0;
++    prepare_to_render_os_window(w, now, &active_window_id, &active_window_bg, &num_visible_windows, &all_windows_have_same_bg, false);
++    render_prepared_os_window(w, active_window_id, active_window_bg, num_visible_windows, all_windows_have_same_bg, now);
++    if (w->is_focused) change_menubar_title(w->window_title);
++    return true;
++}
++
+ bool
+ render_os_window(OSWindow *w, monotonic_t now, bool scan_for_animated_images) {
+     if (!w->num_tabs) return false;
+@@ -1674,6 +1692,7 @@ static id_type state_check_timer = 0;
+ static void
+ process_global_state(void *data) {
+     EVDBG("Processing global state");
++    if (global_state.is_wayland) maybe_handle_wayland_gpu_switch();
+     ChildMonitor *self = data;
+     maximum_wait = -1;
+     bool state_check_timer_enabled = false;
+diff --git a/kitty/fonts.c b/kitty/fonts.c
+index f6f8405..2a420dd 100644
+--- a/kitty/fonts.c
++++ b/kitty/fonts.c
+@@ -2522,6 +2522,21 @@ send_prerendered_sprites_for_window(OSWindow *w) {
+     }
+ }
+ 
++void
++clear_font_groups_gpu_data(void) {
++    for (size_t i = 0; i < num_font_groups; i++) {
++        FontGroup *fg = font_groups + i;
++        free_sprite_data((FONTS_DATA_HANDLE)fg);
++        vt_clear(&fg->decorations_index_map);
++        for (size_t j = 0; j < fg->fonts_count; j++) {
++            free_sprite_position_hash_table(&fg->fonts[j].sprite_position_hash_table);
++            fg->fonts[j].sprite_position_hash_table = create_sprite_position_hash_table();
++            if (!fg->fonts[j].sprite_position_hash_table) fatal("Out of memory recreating sprite position hash table");
++        }
++        sprite_tracker_set_layout(&fg->sprite_tracker, fg->fcm.cell_width, fg->fcm.cell_height);
++    }
++}
++
+ FONTS_DATA_HANDLE
+ load_fonts_data(double font_sz_in_pts, double dpi_x, double dpi_y) {
+     FontGroup *fg = font_group_for(font_sz_in_pts, dpi_x, dpi_y);
+diff --git a/kitty/fonts.h b/kitty/fonts.h
+index 02f60f7..30593e0 100644
+--- a/kitty/fonts.h
++++ b/kitty/fonts.h
+@@ -73,6 +73,7 @@ void render_alpha_mask(
+     const uint8_t *alpha_mask, pixel *dest, const Region *src_rect, const Region *dest_rect, size_t src_stride, size_t dest_stride, pixel color_rgb);
+ void render_line(FONTS_DATA_HANDLE, Line *line, index_type lnum, Cursor *cursor, DisableLigature, ListOfChars *);
+ void sprite_tracker_set_limits(size_t max_texture_size, size_t max_array_len);
++void clear_font_groups_gpu_data(void);
+ typedef void (*free_extra_data_func)(void *);
+ StringCanvas render_simple_text_impl(PyObject *s, const char *text, unsigned int baseline);
+ StringCanvas render_simple_text(FONTS_DATA_HANDLE fg_, const char *text);
+diff --git a/kitty/gl.c b/kitty/gl.c
+index 0cd240e..778fabc 100644
+--- a/kitty/gl.c
++++ b/kitty/gl.c
+@@ -42,9 +42,10 @@ gl_version_string(void) {
+     return buf;
+ }
+ 
++static bool glad_loaded = false;
++
+ void
+ gl_init(void) {
+-    static bool glad_loaded = false;
+     if (!glad_loaded) {
+         global_state.gl_version = gladLoadGL(glfwGetProcAddress);
+         if (!global_state.gl_version) { fatal("Loading the OpenGL library failed"); }
+@@ -105,10 +106,11 @@ free_framebuffer(GLuint *fb_id) {
+ }
+ 
+ static GLuint output_framebuffer = 0;
++static GLuint default_output_framebuffer = 0;
+ 
+ void
+ bind_framebuffer_for_output(unsigned fbid) {
+-    glBindFramebuffer(GL_FRAMEBUFFER, fbid ? fbid : output_framebuffer);
++    glBindFramebuffer(GL_FRAMEBUFFER, fbid ? fbid : (output_framebuffer ? output_framebuffer : default_output_framebuffer));
+ }
+ 
+ void
+@@ -116,6 +118,49 @@ set_framebuffer_to_use_for_output(unsigned fbid) {
+     output_framebuffer = fbid;
+ }
+ 
++void
++set_default_output_framebuffer(unsigned fbid) {
++    default_output_framebuffer = fbid;
++    if (output_framebuffer == 0 && glad_loaded) {
++        glBindFramebuffer(GL_FRAMEBUFFER, default_output_framebuffer);
++    }
++}
++
++void
++gl_finish_commands(void) {
++    if (glad_loaded) glFinish();
++}
++
++const char *
++gl_get_vendor_string(void) {
++    if (!glad_loaded) return "";
++    const char *s = (const char *)glGetString(GL_VENDOR);
++    return s ? s : "";
++}
++
++const char *
++gl_get_renderer_string(void) {
++    if (!glad_loaded) return "";
++    const char *s = (const char *)glGetString(GL_RENDERER);
++    return s ? s : "";
++}
++
++uint8_t *
++readback_texture_rgba(uint32_t texture_id, uint32_t width, uint32_t height) {
++    if (!glad_loaded || !texture_id || !width || !height) return NULL;
++    size_t sz = (size_t)4 * width * height;
++    uint8_t *buf = malloc(sz);
++    if (!buf) return NULL;
++    GLint prev_tex = 0;
++    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
++    glBindTexture(GL_TEXTURE_2D, texture_id);
++    glPixelStorei(GL_PACK_ALIGNMENT, 1);
++    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, buf);
++    glPixelStorei(GL_PACK_ALIGNMENT, 4);
++    glBindTexture(GL_TEXTURE_2D, (GLuint)prev_tex);
++    return buf;
++}
++
+ static void
+ set_blending(bool allowed) {
+     if (allowed) {
+@@ -737,4 +782,32 @@ map_vao_buffer_for_reading(ssize_t vao_idx, size_t bufnum) {
+     return map_buffer(buf_idx, GL_READ_ONLY);
+ }
+ 
++void
++gl_reset_for_context_switch(void) {
++    if (glad_loaded) {
++        for (size_t i = 0; i < arraysz(vaos); i++) {
++            if (vaos[i].id) remove_vao((ssize_t)i);
++        }
++        for (size_t i = 0; i < arraysz(buffers); i++) {
++            if (buffers[i].id) delete_buffer((ssize_t)i);
++        }
++        for (size_t i = 0; i < arraysz(programs); i++) {
++            if (programs[i].id) {
++                glDeleteProgram(programs[i].id);
++                programs[i].id = 0;
++            }
++            programs[i].num_of_uniforms = 0;
++        }
++    }
++    free_program_layouts();
++    memset(vaos, 0, sizeof(vaos));
++    memset(buffers, 0, sizeof(buffers));
++    memset(programs, 0, sizeof(programs));
++    output_framebuffer = 0;
++    default_output_framebuffer = 0;
++    saved_viewports.used = 0;
++    glad_loaded = false;
++    global_state.gl_version = 0;
++}
++
+ // }}}
+diff --git a/kitty/gl.h b/kitty/gl.h
+index b317275..81448b3 100644
+--- a/kitty/gl.h
++++ b/kitty/gl.h
+@@ -47,6 +47,11 @@ typedef struct ProgramMetadataEntry {
+ } ProgramMetadataEntry;
+ 
+ void gl_init(void);
++void gl_reset_for_context_switch(void);
++void gl_finish_commands(void);
++const char *gl_get_vendor_string(void);
++const char *gl_get_renderer_string(void);
++uint8_t *readback_texture_rgba(uint32_t texture_id, uint32_t width, uint32_t height);
+ const char *gl_version_string(void);
+ void set_gpu_viewport(unsigned w, unsigned h);
+ Viewport get_gpu_viewport(void);
+@@ -96,5 +101,6 @@ const char *check_framebuffer_status(void);
+ void restore_viewport(void);
+ void bind_framebuffer_for_output(unsigned fbid);
+ void set_framebuffer_to_use_for_output(unsigned fbid);
++void set_default_output_framebuffer(unsigned fbid);
+ void enable_scissor_using_top_left_origin(Viewport, unsigned);
+ void disable_scissor(void);
+diff --git a/kitty/glfw-wrapper.c b/kitty/glfw-wrapper.c
+index 74bee79..637311f 100644
+--- a/kitty/glfw-wrapper.c
++++ b/kitty/glfw-wrapper.c
+@@ -599,6 +599,21 @@ load_glfw(const char* path) {
+     *(void **) (&glfwWaylandInjectKey_impl) = dlsym(handle, "glfwWaylandInjectKey");
+     if (glfwWaylandInjectKey_impl == NULL) dlerror(); // clear error indicator
+ 
++    *(void **) (&glfwWaylandGetDefaultFramebuffer_impl) = dlsym(handle, "glfwWaylandGetDefaultFramebuffer");
++    if (glfwWaylandGetDefaultFramebuffer_impl == NULL) dlerror(); // clear error indicator
++
++    *(void **) (&glfwWaylandHasPendingGpuSwitch_impl) = dlsym(handle, "glfwWaylandHasPendingGpuSwitch");
++    if (glfwWaylandHasPendingGpuSwitch_impl == NULL) dlerror(); // clear error indicator
++
++    *(void **) (&glfwWaylandGpuSwitchIsNoop_impl) = dlsym(handle, "glfwWaylandGpuSwitchIsNoop");
++    if (glfwWaylandGpuSwitchIsNoop_impl == NULL) dlerror(); // clear error indicator
++
++    *(void **) (&glfwWaylandSwitchGpu_impl) = dlsym(handle, "glfwWaylandSwitchGpu");
++    if (glfwWaylandSwitchGpu_impl == NULL) dlerror(); // clear error indicator
++
++    *(void **) (&glfwWaylandFinishGpuSwitch_impl) = dlsym(handle, "glfwWaylandFinishGpuSwitch");
++    if (glfwWaylandFinishGpuSwitch_impl == NULL) dlerror(); // clear error indicator
++
+     return NULL;
+ }
+ 
+diff --git a/kitty/glfw-wrapper.h b/kitty/glfw-wrapper.h
+index 62cb25b..bb94fe7 100644
+--- a/kitty/glfw-wrapper.h
++++ b/kitty/glfw-wrapper.h
+@@ -2728,4 +2728,24 @@ typedef void (*glfwWaylandInjectKey_func)(int, int, int);
+ GFW_EXTERN glfwWaylandInjectKey_func glfwWaylandInjectKey_impl;
+ #define glfwWaylandInjectKey glfwWaylandInjectKey_impl
+ 
++typedef unsigned int (*glfwWaylandGetDefaultFramebuffer_func)(GLFWwindow*);
++GFW_EXTERN glfwWaylandGetDefaultFramebuffer_func glfwWaylandGetDefaultFramebuffer_impl;
++#define glfwWaylandGetDefaultFramebuffer glfwWaylandGetDefaultFramebuffer_impl
++
++typedef bool (*glfwWaylandHasPendingGpuSwitch_func)(char*, size_t);
++GFW_EXTERN glfwWaylandHasPendingGpuSwitch_func glfwWaylandHasPendingGpuSwitch_impl;
++#define glfwWaylandHasPendingGpuSwitch glfwWaylandHasPendingGpuSwitch_impl
++
++typedef bool (*glfwWaylandGpuSwitchIsNoop_func)(const char*);
++GFW_EXTERN glfwWaylandGpuSwitchIsNoop_func glfwWaylandGpuSwitchIsNoop_impl;
++#define glfwWaylandGpuSwitchIsNoop glfwWaylandGpuSwitchIsNoop_impl
++
++typedef bool (*glfwWaylandSwitchGpu_func)(const char*, char*, size_t);
++GFW_EXTERN glfwWaylandSwitchGpu_func glfwWaylandSwitchGpu_impl;
++#define glfwWaylandSwitchGpu glfwWaylandSwitchGpu_impl
++
++typedef void (*glfwWaylandFinishGpuSwitch_func)(bool, const char*, const char*, const char*);
++GFW_EXTERN glfwWaylandFinishGpuSwitch_func glfwWaylandFinishGpuSwitch_impl;
++#define glfwWaylandFinishGpuSwitch glfwWaylandFinishGpuSwitch_impl
++
+ const char* load_glfw(const char* path);
+diff --git a/kitty/glfw.c b/kitty/glfw.c
+index d2d4243..2ae711c 100644
+--- a/kitty/glfw.c
++++ b/kitty/glfw.c
+@@ -6,6 +6,7 @@
+ 
+ #include "state.h"
+ #include "cleanup.h"
++#include "gl.h"
+ #include "monotonic.h"
+ #include "dnd.h"
+ #include "charsets.h"
+@@ -37,6 +38,13 @@ apply_swap_interval(int val) {
+ #endif
+ }
+ 
++static void
++sync_wayland_default_framebuffer(GLFWwindow *handle) {
++    if (global_state.is_wayland && glfwWaylandGetDefaultFramebuffer) {
++        set_default_output_framebuffer(handle ? glfwWaylandGetDefaultFramebuffer(handle) : 0);
++    }
++}
++
+ void
+ get_platform_dependent_config_values(void *glfw_window) {
+     if (OPT(click_interval) < 0) OPT(click_interval) = glfwGetDoubleClickInterval(glfw_window);
+@@ -406,7 +414,10 @@ change_live_resize_state(OSWindow *w, bool in_progress) {
+ #else
+         GLFWwindow *orig_ctx = make_os_window_context_current(w);
+         apply_swap_interval(in_progress ? 0 : -1);
+-        if (orig_ctx) glfwMakeContextCurrent(orig_ctx);
++        if (orig_ctx) {
++            glfwMakeContextCurrent(orig_ctx);
++            sync_wayland_default_framebuffer(orig_ctx);
++        }
+ 
+ #endif
+     }
+@@ -1741,11 +1752,107 @@ make_os_window_context_current(OSWindow *w) {
+     GLFWwindow *current_context = glfwGetCurrentContext();
+     if (w->handle != current_context) {
+         glfwMakeContextCurrent(w->handle);
++        sync_wayland_default_framebuffer(w->handle);
+         return current_context;
+     }
++    sync_wayland_default_framebuffer(w->handle);
+     return NULL;
+ }
+ 
++static bool
++reload_all_shader_programs_after_gpu_switch(void) {
++    PyObject *mod = PyImport_ImportModule("kitty.shaders.slang");
++    if (!mod) {
++        PyErr_Print();
++        return false;
++    }
++    PyObject *loader = PyObject_GetAttrString(mod, "load_shader_programs");
++    Py_DECREF(mod);
++    if (!loader) {
++        PyErr_Print();
++        return false;
++    }
++    PyObject *cache = PyObject_GetAttrString(loader, "last_built_custom_shaders");
++    if (cache) {
++        if (PyDict_Check(cache)) PyDict_Clear(cache);
++        Py_DECREF(cache);
++    } else {
++        PyErr_Clear();
++    }
++    PyObject *args = PyTuple_New(0);
++    PyObject *kwargs = PyDict_New();
++    bool ok = false;
++    if (args && kwargs && PyDict_SetItemString(kwargs, "allow_recompile", Py_True) == 0) {
++        PyObject *ret = PyObject_Call(loader, args, kwargs);
++        if (ret) {
++            Py_DECREF(ret);
++            ok = true;
++        } else {
++            PyErr_Print();
++        }
++    } else {
++        PyErr_Print();
++    }
++    Py_XDECREF(args);
++    Py_XDECREF(kwargs);
++    Py_DECREF(loader);
++    return ok;
++}
++
++void
++maybe_handle_wayland_gpu_switch(void) {
++    if (!global_state.is_wayland || !glfwWaylandHasPendingGpuSwitch) return;
++    char target[128] = {0};
++    if (!glfwWaylandHasPendingGpuSwitch(target, sizeof(target))) return;
++
++    if (glfwWaylandGpuSwitchIsNoop && glfwWaylandGpuSwitchIsNoop(target)) {
++        if (glfwWaylandFinishGpuSwitch) {
++            glfwWaylandFinishGpuSwitch(true, gl_get_vendor_string(), gl_get_renderer_string(), NULL);
++        }
++        return;
++    }
++
++    if (global_state.num_os_windows == 0) {
++        char err[256] = {0};
++        bool ok = glfwWaylandSwitchGpu(target, err, sizeof(err));
++        if (glfwWaylandFinishGpuSwitch) {
++            glfwWaylandFinishGpuSwitch(ok, "", "", ok ? NULL : err);
++        }
++        return;
++    }
++
++    state_save_and_clear_gpu_resources();
++
++    char err[256] = {0};
++    bool ok = glfwWaylandSwitchGpu(target, err, sizeof(err));
++
++    OSWindow *first = global_state.os_windows;
++    glfwMakeContextCurrent(first->handle);
++    initialize_gpu();
++    sync_wayland_default_framebuffer(first->handle);
++    if (!reload_all_shader_programs_after_gpu_switch()) {
++        if (ok) {
++            ok = false;
++            snprintf(err, sizeof(err), "failed to recompile shader programs");
++        }
++    }
++    shaders_after_gpu_switch();
++    state_rebuild_gpu_resources();
++
++    monotonic_t now = monotonic();
++    for (size_t i = 0; i < global_state.num_os_windows; i++) {
++        OSWindow *osw = global_state.os_windows + i;
++        make_os_window_context_current(osw);
++        apply_swap_interval(-1);
++        render_os_window_force(osw, now);
++    }
++
++    if (glfwWaylandFinishGpuSwitch) {
++        make_os_window_context_current(first);
++        glfwWaylandFinishGpuSwitch(ok, gl_get_vendor_string(), gl_get_renderer_string(), ok ? NULL : err);
++    }
++}
++
+ void
+ get_os_window_size(OSWindow *os_window, int *w, int *h, int *fw, int *fh) {
+     if (w && h) glfwGetWindowSize(os_window->handle, w, h);
+@@ -2510,6 +2617,10 @@ create_os_window(PyObject UNUSED *self, PyObject *args, PyObject *kw) {
+     if (global_state.is_wayland && (OPT(hide_window_decorations) & 2) && glfwWaylandSetTitlebarHidden) { glfwWaylandSetTitlebarHidden(glfw_window, true); }
+     glfwMakeContextCurrent(glfw_window);
+     if (is_first_window) initialize_gpu();
++    sync_wayland_default_framebuffer(glfw_window);
++    if (is_first_window && global_state.is_wayland && glfwWaylandFinishGpuSwitch) {
++        glfwWaylandFinishGpuSwitch(true, gl_get_vendor_string(), gl_get_renderer_string(), NULL);
++    }
+     bool is_semi_transparent = glfwGetWindowAttrib(glfw_window, GLFW_TRANSPARENT_FRAMEBUFFER);
+     // blank the window once so that there is no initial flash of color
+     // changing, in case the background color is not black
+diff --git a/kitty/graphics.c b/kitty/graphics.c
+index 7388c67..bc42a5a 100644
+--- a/kitty/graphics.c
++++ b/kitty/graphics.c
+@@ -1964,6 +1964,30 @@ update_current_frame(GraphicsManager *self, Image *img, const CoalescedFrameData
+     img->current_frame_shown_at = monotonic();
+ }
+ 
++void
++grman_clear_gpu_textures(GraphicsManager *self) {
++    if (!self) return;
++    iter_images(self) {
++        Image *img = i.data->val;
++        if (img->texture && img->texture->id) free_texture(&img->texture->id);
++    }
++    set_layers_dirty(self);
++}
++
++void
++grman_reupload_gpu_textures(GraphicsManager *self) {
++    if (!self) return;
++    self->context_made_current_for_this_command = false;
++    iter_images(self) {
++        Image *img = i.data->val;
++        if (img->root_frame_data_loaded && img->texture && img->texture->id == 0) {
++            update_current_frame(self, img, NULL);
++        }
++    }
++    self->context_made_current_for_this_command = false;
++    set_layers_dirty(self);
++}
++
+ static bool
+ reference_chain_too_large(Image *img, const Frame *frame) {
+     uint32_t limit = img->width * img->height * 2;
+diff --git a/kitty/graphics.h b/kitty/graphics.h
+index 12872cf..b808f0b 100644
+--- a/kitty/graphics.h
++++ b/kitty/graphics.h
+@@ -263,6 +263,8 @@ void grman_resize(GraphicsManager *, index_type, index_type, index_type, index_t
+ void grman_rescale(GraphicsManager *self, CellPixelSize fg);
+ void grman_remove_cell_images(GraphicsManager *self, int32_t top, int32_t bottom);
+ void grman_remove_all_cell_images(GraphicsManager *self);
++void grman_clear_gpu_textures(GraphicsManager *self);
++void grman_reupload_gpu_textures(GraphicsManager *self);
+ void gpu_data_for_image(ImageRenderData *ans, float left, float top, float right, float bottom);
+ bool png_from_file_pointer(FILE *fp, const char *path, uint8_t **data, unsigned int *width, unsigned int *height, size_t *sz);
+ bool png_path_to_bitmap(const char *path, uint8_t **data, unsigned int *width, unsigned int *height, size_t *sz);
+diff --git a/kitty/shaders.c b/kitty/shaders.c
+index 72c50ac..1b209d8 100644
+--- a/kitty/shaders.c
++++ b/kitty/shaders.c
+@@ -1434,20 +1434,26 @@ draw_graphics(int program, ImageRenderData *data, GLuint start, GLuint count, fl
+     }
+ }
+ 
++static ImageRenderData alpha_mask_data = {.group_count = 1};
++
+ static ImageRenderData *
+ load_alpha_mask_texture(size_t width, size_t height, uint8_t *canvas) {
+-    static ImageRenderData data = {.group_count = 1};
+-    if (!data.texture_id) { glGenTextures(1, &data.texture_id); }
+-    glBindTexture(GL_TEXTURE_2D, data.texture_id);
++    if (!alpha_mask_data.texture_id) { glGenTextures(1, &alpha_mask_data.texture_id); }
++    glBindTexture(GL_TEXTURE_2D, alpha_mask_data.texture_id);
+     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+     glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, canvas);
+-    return &data;
++    return &alpha_mask_data;
+ }
+ 
++static struct {
++    bool ok;
++    int fmt;
++} render_target_status = {false, GL_RGBA16};
++
+ static void
+ setup_texture_as_render_target(unsigned width, unsigned height, GLuint *texture_id, GLuint *framebuffer_id) {
+     glGenTextures(1, texture_id);
+@@ -1459,23 +1465,19 @@ setup_texture_as_render_target(unsigned width, unsigned height, GLuint *texture_
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+     // We use GL_RGBA16 to avoid incorrect colors due to quantization loss when
+     // blending, see https://github.com/kovidgoyal/kitty/issues/8953
+-    static struct {
+-        bool ok;
+-        int fmt;
+-    } status = {false, GL_RGBA16};
+-    glTexImage2D(GL_TEXTURE_2D, 0, status.fmt, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++    glTexImage2D(GL_TEXTURE_2D, 0, render_target_status.fmt, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+     bind_framebuffer_for_output(*framebuffer_id);
+     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *texture_id, 0);
+-    if (!status.ok) {
++    if (!render_target_status.ok) {
+         if (check_framebuffer_status() == NULL) {
+-            status.ok = true;
++            render_target_status.ok = true;
+         } else {
+-            if (status.fmt == GL_RGBA16) {
++            if (render_target_status.fmt == GL_RGBA16) {
+                 // Driver does not support 16 bit FBO so let it choose the
+                 // format. It will probably end up choosing 8 bit but
+                 // inaccurate colors are better than completely broken rendering.
+                 // See https://github.com/kovidgoyal/kitty/issues/9068
+-                status.fmt = GL_RGBA;
++                render_target_status.fmt = GL_RGBA;
+                 free_framebuffer(framebuffer_id);
+                 free_texture(texture_id);
+                 setup_texture_as_render_target(width, height, texture_id, framebuffer_id);
+@@ -1487,10 +1489,11 @@ setup_texture_as_render_target(unsigned width, unsigned height, GLuint *texture_
+     }
+ }
+ 
++static bool cell_uniforms_set = false;
++
+ static void
+ set_cell_uniforms(bool force) {
+-    static bool constants_set = false;
+-    if (!constants_set || force) {
++    if (!cell_uniforms_set || force) {
+         float text_contrast = 1.0f + OPT(text_contrast) * 0.01f;
+         float text_gamma_adjustment = OPT(text_gamma_adjustment) < 0.01f ? 1.0f : 1.0f / OPT(text_gamma_adjustment);
+         for (int i = GRAPHICS_PROGRAM; i <= GRAPHICS_INDEXED_UNSCALED_PROGRAM; i++) {
+@@ -1516,7 +1519,7 @@ set_cell_uniforms(bool force) {
+         glUniform1i(program_uniform_location(BLIT_PROGRAM, "image"), GRAPHICS_UNIT);
+         bind_program(SCREENSHOT_PROGRAM);
+         glUniform1i(program_uniform_location(SCREENSHOT_PROGRAM, "image"), GRAPHICS_UNIT);
+-        constants_set = true;
++        cell_uniforms_set = true;
+     }
+ }
+ 
+@@ -4080,6 +4083,54 @@ free_vao(ssize_t vao_idx) {
+     remove_vao(vao_idx);
+ }
+ 
++void
++shaders_clear_os_window_gpu_resources(OSWindow *os_window) {
++    if (os_window->indirect_output.framebuffer_id) free_framebuffer(&os_window->indirect_output.framebuffer_id);
++    if (os_window->indirect_output.extra_fbo_id) free_framebuffer(&os_window->indirect_output.extra_fbo_id);
++    if (os_window->indirect_output.fbo_a_id) free_framebuffer(&os_window->indirect_output.fbo_a_id);
++    if (os_window->indirect_output.fbo_b_id) free_framebuffer(&os_window->indirect_output.fbo_b_id);
++    zero_at_ptr(&os_window->indirect_output);
++    if (os_window->persist_fbo_id) free_framebuffer(&os_window->persist_fbo_id);
++    if (os_window->persist_texture_id) free_texture(&os_window->persist_texture_id);
++    os_window->persist_texture_generation = 0;
++    os_window->pointer_map.groups = 0;
++    os_window->pointer_map.pipeline_generation = 0;
++}
++
++void
++shaders_prepare_for_gpu_switch(void) {
++    free_pointer_map_target();
++    if (alpha_mask_data.texture_id) free_texture(&alpha_mask_data.texture_id);
++    if (shader_globals_vao_idx != -1) {
++        remove_vao(shader_globals_vao_idx);
++        shader_globals_vao_idx = -1;
++    }
++    if (custom_end_vao_idx != -1) {
++        remove_vao(custom_end_vao_idx);
++        custom_end_vao_idx = -1;
++    }
++    if (global_state.layers_render_texture.texture_id) free_texture(&global_state.layers_render_texture.texture_id);
++    if (global_state.layers_render_texture.framebuffer_id) free_framebuffer(&global_state.layers_render_texture.framebuffer_id);
++    if (global_state.layers_render_texture.extra_texture_id) free_texture(&global_state.layers_render_texture.extra_texture_id);
++    if (global_state.layers_render_texture.extra_texture_setup_fbo_id) free_framebuffer(&global_state.layers_render_texture.extra_texture_setup_fbo_id);
++    if (global_state.layers_render_texture.texture_a_id) free_texture(&global_state.layers_render_texture.texture_a_id);
++    if (global_state.layers_render_texture.texture_a_fbo_id) free_framebuffer(&global_state.layers_render_texture.texture_a_fbo_id);
++    if (global_state.layers_render_texture.texture_b_id) free_texture(&global_state.layers_render_texture.texture_b_id);
++    if (global_state.layers_render_texture.texture_b_fbo_id) free_framebuffer(&global_state.layers_render_texture.texture_b_fbo_id);
++    zero_at_ptr(&global_state.layers_render_texture);
++
++    render_target_status.ok = false;
++    render_target_status.fmt = GL_RGBA16;
++    cell_uniforms_set = false;
++    max_texture_size = 0;
++    max_array_texture_layers = 0;
++}
++
++void
++shaders_after_gpu_switch(void) {
++    set_cell_uniforms(true);
++}
++
+ void
+ cleanup_shader_resources_on_terminate(void) {
+     free_pointer_map_target();
+diff --git a/kitty/state.c b/kitty/state.c
+index d629462..5da4718 100644
+--- a/kitty/state.c
++++ b/kitty/state.c
+@@ -7,6 +7,8 @@
+ 
+ #include "cleanup.h"
+ #include "dnd.h"
++#include "fonts.h"
++#include "gl.h"
+ #include "options/to-c-generated.h"
+ #include <math.h>
+ #include <sys/mman.h>
+@@ -2273,6 +2275,143 @@ static PyMethodDef module_methods[] = {
+     {NULL, NULL, 0, NULL} /* Sentinel */
+ };
+ 
++static void
++save_and_clear_bgimage_gpu(BackgroundImage *bg) {
++    if (!bg || !bg->texture_id) return;
++    if (!bg->bitmap && bg->width && bg->height) {
++        bg->bitmap = readback_texture_rgba(bg->texture_id, bg->width, bg->height);
++        bg->mmap_size = 0;
++    }
++    free_texture(&bg->texture_id);
++}
++
++static void
++reupload_bgimage_gpu(BackgroundImageLayout layout, BackgroundImage *bg) {
++    if (!bg || bg->texture_id || !bg->bitmap) return;
++    send_bgimage_to_gpu(layout, bg);
++}
++
++static void
++clear_screen_gpu_resources(Screen *s) {
++    if (!s) return;
++    if (s->grman) grman_clear_gpu_textures(s->grman);
++    if (s->paused_rendering.grman) grman_clear_gpu_textures(s->paused_rendering.grman);
++}
++
++static void
++rebuild_screen_gpu_resources(Screen *s) {
++    if (!s) return;
++    screen_dirty_sprite_positions(s);
++    s->reload_all_gpu_data = true;
++    s->overlay_line.is_dirty = true;
++    if (s->grman) grman_reupload_gpu_textures(s->grman);
++    if (s->paused_rendering.grman) grman_reupload_gpu_textures(s->paused_rendering.grman);
++}
++
++void
++state_save_and_clear_gpu_resources(void) {
++    if (global_state.num_os_windows == 0) return;
++
++    // Free per-context VAOs and FBOs while each OSWindow's context is current.
++    for (size_t o = 0; o < global_state.num_os_windows; o++) {
++        OSWindow *osw = global_state.os_windows + o;
++        make_os_window_context_current(osw);
++        if (osw->tab_bar_render_data.vao_idx > -1) {
++            free_vao(osw->tab_bar_render_data.vao_idx);
++            osw->tab_bar_render_data.vao_idx = -1;
++        }
++        clear_screen_gpu_resources(osw->tab_bar_render_data.screen);
++        for (size_t t = 0; t < osw->num_tabs; t++) {
++            Tab *tab = osw->tabs + t;
++            if (tab->border_rects.vao_idx > -1) {
++                free_vao(tab->border_rects.vao_idx);
++                tab->border_rects.vao_idx = -1;
++            }
++            for (size_t wi = 0; wi < tab->num_windows; wi++) {
++                Window *w = tab->windows + wi;
++                if (w->render_data.vao_idx > -1) {
++                    free_vao(w->render_data.vao_idx);
++                    w->render_data.vao_idx = -1;
++                }
++                if (w->window_title_render_data.vao_idx > -1) {
++                    free_vao(w->window_title_render_data.vao_idx);
++                    w->window_title_render_data.vao_idx = -1;
++                }
++                clear_screen_gpu_resources(w->render_data.screen);
++                clear_screen_gpu_resources(w->window_title_render_data.screen);
++            }
++        }
++        shaders_clear_os_window_gpu_resources(osw);
++        gl_finish_commands();
++    }
++
++    // Free shared textures, logos, sprites, programs, and global shader resources on window 0.
++    make_os_window_context_current(global_state.os_windows);
++    for (size_t i = 0; i < detached_windows.num_windows; i++) {
++        clear_screen_gpu_resources(detached_windows.windows[i].render_data.screen);
++        clear_screen_gpu_resources(detached_windows.windows[i].window_title_render_data.screen);
++    }
++    for (size_t i = 0; i < global_state.background_images.count; i++) {
++        save_and_clear_bgimage_gpu(global_state.background_images.images[i]);
++    }
++    for (size_t o = 0; o < global_state.num_os_windows; o++) {
++        save_and_clear_bgimage_gpu(global_state.os_windows[o].background_image.override);
++    }
++    window_logo_table_save_and_clear_gpu(global_state.all_window_logos);
++    clear_font_groups_gpu_data();
++    shaders_prepare_for_gpu_switch();
++    gl_finish_commands();
++    gl_reset_for_context_switch();
++}
++
++void
++state_rebuild_gpu_resources(void) {
++    if (global_state.num_os_windows == 0) return;
++
++    // Re-upload shared textures and logos on window 0.
++    make_os_window_context_current(global_state.os_windows);
++    for (size_t i = 0; i < global_state.background_images.count; i++) {
++        reupload_bgimage_gpu(OPT(background_image_layout), global_state.background_images.images[i]);
++    }
++    for (size_t o = 0; o < global_state.num_os_windows; o++) {
++        OSWindow *osw = global_state.os_windows + o;
++        BackgroundImageLayout layout = osw->background_image.has_layout ? osw->background_image.layout : OPT(background_image_layout);
++        reupload_bgimage_gpu(layout, osw->background_image.override);
++    }
++    window_logo_table_reupload_gpu(global_state.all_window_logos);
++    for (size_t i = 0; i < detached_windows.num_windows; i++) {
++        rebuild_screen_gpu_resources(detached_windows.windows[i].render_data.screen);
++        rebuild_screen_gpu_resources(detached_windows.windows[i].window_title_render_data.screen);
++    }
++
++    monotonic_t now = monotonic();
++    for (size_t o = 0; o < global_state.num_os_windows; o++) {
++        OSWindow *osw = global_state.os_windows + o;
++        make_os_window_context_current(osw);
++        bind_shader_globals_to_current_context();
++        osw->tab_bar_render_data.vao_idx = create_cell_vao();
++        rebuild_screen_gpu_resources(osw->tab_bar_render_data.screen);
++        for (size_t t = 0; t < osw->num_tabs; t++) {
++            Tab *tab = osw->tabs + t;
++            tab->border_rects.vao_idx = create_border_vao();
++            tab->border_rects.is_dirty = true;
++            for (size_t wi = 0; wi < tab->num_windows; wi++) {
++                Window *w = tab->windows + wi;
++                w->render_data.vao_idx = create_cell_vao();
++                w->window_title_render_data.vao_idx = create_cell_vao();
++                rebuild_screen_gpu_resources(w->render_data.screen);
++                rebuild_screen_gpu_resources(w->window_title_render_data.screen);
++            }
++        }
++        if (osw->fonts_data) send_prerendered_sprites_for_window(osw);
++        osw->viewport_size_dirty = true;
++        osw->needs_render = true;
++        osw->redraw_count = 2;
++        osw->render_state = RENDER_FRAME_READY;
++        osw->last_render_frame_received_at = now;
++    }
++}
++
+ static void
+ finalize(void) {
+     while (detached_windows.num_windows--) { destroy_window(&detached_windows.windows[detached_windows.num_windows]); }
+diff --git a/kitty/state.h b/kitty/state.h
+index 7d59d9b..8b61eb7 100644
+--- a/kitty/state.h
++++ b/kitty/state.h
+@@ -784,6 +784,13 @@ sprite_index_to_pos(unsigned idx, unsigned xnum, unsigned ynum, unsigned *x, uns
+ void initialize_gpu(void);
+ void free_vao(ssize_t vao_idx);
+ void cleanup_shader_resources_on_terminate(void);
++void shaders_clear_os_window_gpu_resources(OSWindow *os_window);
++void shaders_prepare_for_gpu_switch(void);
++void shaders_after_gpu_switch(void);
++void state_save_and_clear_gpu_resources(void);
++void state_rebuild_gpu_resources(void);
++void maybe_handle_wayland_gpu_switch(void);
++bool render_os_window_force(OSWindow *w, monotonic_t now);
+ bool remove_os_window(id_type os_window_id);
+ void *make_os_window_context_current(OSWindow *w);
+ void set_os_window_size(OSWindow *os_window, int x, int y);
+diff --git a/kitty/window_logo.c b/kitty/window_logo.c
+index c089962..abd3c6d 100644
+--- a/kitty/window_logo.c
++++ b/kitty/window_logo.c
+@@ -7,6 +7,7 @@
+ 
+ 
+ #include "state.h"
++#include "gl.h"
+ #include "window_logo.h"
+ #include <sys/mman.h>
+ 
+@@ -160,3 +161,29 @@ free_window_logo_table(WindowLogoTable **table) {
+     free(*table);
+     *table = NULL;
+ }
++
++void
++window_logo_table_save_and_clear_gpu(WindowLogoTable *table) {
++    if (!table) return;
++    id_for_loop(table) {
++        WindowLogo *wl = &itr.data->val->wl;
++        if (wl->texture_id) {
++            if (!wl->bitmap && wl->width && wl->height) {
++                wl->bitmap = readback_texture_rgba(wl->texture_id, wl->width, wl->height);
++                wl->mmap_size = 0;
++            }
++            free_texture(&wl->texture_id);
++        }
++    }
++}
++
++void
++window_logo_table_reupload_gpu(WindowLogoTable *table) {
++    if (!table) return;
++    id_for_loop(table) {
++        WindowLogo *wl = &itr.data->val->wl;
++        if (wl->load_from_disk_ok && !wl->texture_id && wl->bitmap) {
++            send_logo_to_gpu(wl);
++        }
++    }
++}
+diff --git a/kitty/window_logo.h b/kitty/window_logo.h
+index d7a40a2..84ea117 100644
+--- a/kitty/window_logo.h
++++ b/kitty/window_logo.h
+@@ -35,3 +35,6 @@ void set_on_gpu_state(WindowLogo *logo, bool on_gpu);
+ WindowLogoTable *alloc_window_logo_table(void);
+ 
+ void free_window_logo_table(WindowLogoTable **table);
++
++void window_logo_table_save_and_clear_gpu(WindowLogoTable *table);
++void window_logo_table_reupload_gpu(WindowLogoTable *table);

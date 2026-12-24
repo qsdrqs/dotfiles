@@ -1,0 +1,32 @@
+From 79aaba68930a674540f7deac8a5dd6106cf15dd7 Mon Sep 17 00:00:00 2001
+From: Igor Alentev <ialentev@icloud.com>
+Date: Mon, 16 Nov 2026 21:26:52 +0900
+Subject: [PATCH] fix: ignore removal of globals we never forwarded (#560)
+
+The compositor may remove a global satellite never forwarded: one of an
+interface satellite doesn't proxy (e.g. wp_presentation), or one hidden
+from it (wayland-rs doesn't apply its can_view filter to global_remove).
+Unwrapping the globals_map lookup panicked and killed every X11 client.
+
+AI-generated: written with the help of an AI assistant; reviewed and
+tested by me.
+---
+ src/server/mod.rs | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/server/mod.rs b/src/server/mod.rs
+index 47f4edca..d523bebf 100644
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -828,7 +828,10 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+ 
+         let globals = std::mem::take(&mut self.world.removed_globals);
+         for global in globals {
+-            let (global_struct, global_id) = self.globals_map.remove(&global).unwrap();
++            let Some((global_struct, global_id)) = self.globals_map.remove(&global) else {
++                debug!("ignoring removal of unknown global {global:?}");
++                continue;
++            };
+             self.dh.disable_global::<InnerServerState<S>>(global_id);
+             if global_struct.interface == <WlOutput>::interface().name {
+                 self.remove_output(global);

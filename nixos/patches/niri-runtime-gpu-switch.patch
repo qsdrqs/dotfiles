@@ -1,0 +1,367 @@
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 025bec17..eed852b0 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -117,6 +117,21 @@ pub enum Request {
+         /// Identifier of the output to remove.
+         name: String,
+     },
++    /// Switch the primary render device used by the compositor.
++    ///
++    /// The render node must correspond to a DRM device currently known to the compositor.
++    SetPrimaryGpu {
++        /// Path to a DRM render node, for example `/dev/dri/renderD128`.
++        render_node: String,
++    },
++    /// Release a non-primary DRM device from the compositor.
++    ///
++    /// The device must not be the current primary device. Its outputs are disconnected
++    /// and its DRM file descriptor and renderer are dropped so the GPU can be handed off.
++    ReleaseGpu {
++        /// Path to a DRM render node, for example `/dev/dri/renderD129`.
++        render_node: String,
++    },
+     /// Start continuously receiving events from the compositor.
+     ///
+     /// The compositor should reply with `Reply::Ok(Response::Handled)`, then continuously send
+diff --git a/src/backend/mod.rs b/src/backend/mod.rs
+index 4e8ae96a..f2e326ec 100644
+--- a/src/backend/mod.rs
++++ b/src/backend/mod.rs
+@@ -241,6 +241,24 @@ impl Backend {
+         }
+     }
+ 
++    pub fn set_primary_gpu(&mut self, niri: &mut Niri, render_node: &str) -> Result<(), String> {
++        match self {
++            Backend::Tty(tty) => tty.set_primary_gpu(niri, render_node),
++            Backend::Winit(_) | Backend::Headless(_) => Err(String::from(
++                "switching primary GPU is only supported on the TTY backend",
++            )),
++        }
++    }
++
++    pub fn release_gpu(&mut self, niri: &mut Niri, render_node: &str) -> Result<(), String> {
++        match self {
++            Backend::Tty(tty) => tty.release_gpu(niri, render_node),
++            Backend::Winit(_) | Backend::Headless(_) => Err(String::from(
++                "releasing a GPU is only supported on the TTY backend",
++            )),
++        }
++    }
++
+     pub fn update_ignored_nodes_config(&mut self, niri: &mut Niri) {
+         match self {
+             Backend::Tty(tty) => tty.update_ignored_nodes_config(niri),
+diff --git a/src/backend/tty.rs b/src/backend/tty.rs
+index ad70faf2..a55dbeca 100644
+--- a/src/backend/tty.rs
++++ b/src/backend/tty.rs
+@@ -2582,6 +2582,157 @@ impl Tty {
+         ignored_nodes
+     }
+ 
++    pub fn set_primary_gpu(
++        &mut self,
++        niri: &mut Niri,
++        render_node_path: &str,
++    ) -> Result<(), String> {
++        let path = Path::new(render_node_path);
++        let node = DrmNode::from_path(path)
++            .map_err(|err| format!("invalid DRM node {render_node_path:?}: {err}"))?;
++        let target_render_node = if node.ty() == NodeType::Render {
++            node
++        } else {
++            node.node_with_type(NodeType::Render)
++                .ok_or_else(|| format!("DRM node {node} has no render node"))?
++                .map_err(|err| format!("error getting render node for {node}: {err}"))?
++        };
++
++        let target_node = self
++            .devices
++            .iter()
++            .find_map(|(node, device)| {
++                (device.render_node == Some(target_render_node)).then_some(*node)
++            })
++            .ok_or_else(|| format!("render node {target_render_node} is not available"))?;
++
++        if self.ignored_nodes.contains(&target_node)
++            || self.ignored_nodes.contains(&target_render_node)
++        {
++            return Err(format!("render node {target_render_node} is ignored"));
++        }
++
++        if target_node == self.primary_node && target_render_node == self.primary_render_node {
++            return Ok(());
++        }
++
++        let primary_formats = {
++            let mut renderer = self
++                .gpu_manager
++                .single_renderer(&target_render_node)
++                .map_err(|err| {
++                    format!("error initializing renderer for {target_render_node}: {err}")
++                })?;
++
++            let gles_renderer = renderer.as_gles_renderer();
++            if !resources::is_initialized(gles_renderer) {
++                resources::init(gles_renderer);
++            }
++            if !shaders::is_initialized(gles_renderer) {
++                shaders::init(gles_renderer);
++            }
++
++            {
++                let config = self.config.borrow();
++                shaders::set_custom_resize_program(
++                    gles_renderer,
++                    config.animations.window_resize.custom_shader.as_deref(),
++                );
++                shaders::set_custom_close_program(
++                    gles_renderer,
++                    config.animations.window_close.custom_shader.as_deref(),
++                );
++                shaders::set_custom_open_program(
++                    gles_renderer,
++                    config.animations.window_open.custom_shader.as_deref(),
++                );
++            }
++
++            renderer.dmabuf_formats()
++        };
++
++        self.primary_node = target_node;
++        self.primary_render_node = target_render_node;
++
++        niri.update_shaders();
++
++        let default_feedback =
++            DmabufFeedbackBuilder::new(target_render_node.dev_id(), primary_formats.clone())
++                .build()
++                .map_err(|err| format!("error building default dmabuf feedback: {err}"))?;
++
++        if let Some(global) = self.dmabuf_global.as_ref() {
++            niri.dmabuf_state
++                .set_default_feedback(global, &default_feedback);
++        } else {
++            let dmabuf_global = niri
++                .dmabuf_state
++                .create_global_with_default_feedback::<State>(
++                    &niri.display_handle,
++                    &default_feedback,
++                );
++            assert!(self.dmabuf_global.replace(dmabuf_global).is_none());
++        }
++
++        for (node, device) in self.devices.iter_mut() {
++            for surface in device.surfaces.values_mut() {
++                match surface_dmabuf_feedback(
++                    &surface.compositor,
++                    primary_formats.clone(),
++                    self.primary_render_node,
++                    device.render_node,
++                    *node,
++                ) {
++                    Ok(feedback) => {
++                        surface.dmabuf_feedback = Some(feedback);
++                    }
++                    Err(err) => {
++                        warn!("error building dmabuf feedback: {err:?}");
++                    }
++                }
++            }
++        }
++
++        debug!("switched primary GPU to {target_render_node} ({target_node})");
++        niri.queue_redraw_all();
++        Ok(())
++    }
++
++    pub fn release_gpu(
++        &mut self,
++        niri: &mut Niri,
++        render_node_path: &str,
++    ) -> Result<(), String> {
++        let path = Path::new(render_node_path);
++        let node = DrmNode::from_path(path)
++            .map_err(|err| format!("invalid DRM node {render_node_path:?}: {err}"))?;
++        let target_render_node = if node.ty() == NodeType::Render {
++            node
++        } else {
++            node.node_with_type(NodeType::Render)
++                .ok_or_else(|| format!("DRM node {node} has no render node"))?
++                .map_err(|err| format!("error getting render node for {node}: {err}"))?
++        };
++
++        let target_node = self
++            .devices
++            .iter()
++            .find_map(|(node, device)| {
++                (device.render_node == Some(target_render_node)).then_some(*node)
++            })
++            .ok_or_else(|| format!("render node {target_render_node} is not available"))?;
++
++        if target_node == self.primary_node || target_render_node == self.primary_render_node {
++            return Err(format!("cannot release primary render node {target_render_node}"));
++        }
++
++        debug!("releasing GPU device {target_render_node} ({target_node})");
++        self.device_removed(target_node.dev_id(), niri);
++        debug!("released GPU device {target_render_node} ({target_node})");
++        niri.queue_redraw_all();
++        Ok(())
++    }
++
+     pub fn update_ignored_nodes_config(&mut self, niri: &mut Niri) {
+         let _span = tracy_client::span!("Tty::update_ignored_nodes_config");
+ 
+diff --git a/src/cli.rs b/src/cli.rs
+index 8e01ff90..4a750ea5 100644
+--- a/src/cli.rs
++++ b/src/cli.rs
+@@ -125,6 +125,18 @@ pub enum Msg {
+         #[arg()]
+         name: String,
+     },
++    /// Switch the primary render device used by the compositor.
++    SetPrimaryGpu {
++        /// Path to a DRM render node, for example `/dev/dri/renderD128`.
++        #[arg()]
++        render_node: String,
++    },
++    /// Release a non-primary GPU from the compositor before GPU handoff.
++    ReleaseGpu {
++        /// Path to a DRM render node, for example `/dev/dri/renderD129`.
++        #[arg()]
++        render_node: String,
++    },
+     /// Start continuously receiving events from the compositor.
+     EventStream,
+     /// Print the version of the running niri instance.
+diff --git a/src/ipc/client.rs b/src/ipc/client.rs
+index bbfd04b6..d4aec161 100644
+--- a/src/ipc/client.rs
++++ b/src/ipc/client.rs
+@@ -53,6 +53,12 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
+             refresh_rate: Some(*refresh_rate),
+         },
+         Msg::RemoveVirtualOutput { name } => Request::RemoveVirtualOutput { name: name.clone() },
++        Msg::SetPrimaryGpu { render_node } => Request::SetPrimaryGpu {
++            render_node: render_node.clone(),
++        },
++        Msg::ReleaseGpu { render_node } => Request::ReleaseGpu {
++            render_node: render_node.clone(),
++        },
+         Msg::Workspaces => Request::Workspaces,
+         Msg::Windows => Request::Windows,
+         Msg::Layers => Request::Layers,
+@@ -392,6 +398,30 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
+ 
+             println!("Removed virtual output: {name}");
+         }
++        Msg::SetPrimaryGpu { render_node } => {
++            let Response::Handled = response else {
++                bail!("unexpected response: expected Handled, got {response:?}");
++            };
++
++            if json {
++                println!("{{}}");
++                return Ok(());
++            }
++
++            println!("Primary render device set to: {render_node}");
++        }
++        Msg::ReleaseGpu { render_node } => {
++            let Response::Handled = response else {
++                bail!("unexpected response: expected Handled, got {response:?}");
++            };
++
++            if json {
++                println!("{{}}");
++                return Ok(());
++            }
++
++            println!("Released GPU render device: {render_node}");
++        }
+         Msg::Workspaces => {
+             let Response::Workspaces(mut response) = response else {
+                 bail!("unexpected response: expected Workspaces, got {response:?}");
+diff --git a/src/ipc/server.rs b/src/ipc/server.rs
+index e9ce14dd..05c06c53 100644
+--- a/src/ipc/server.rs
++++ b/src/ipc/server.rs
+@@ -469,6 +469,36 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
+             result?;
+             Response::Handled
+         }
++        Request::SetPrimaryGpu { render_node } => {
++            let (tx, rx) = async_channel::bounded(1);
++
++            ctx.event_loop.insert_idle(move |state| {
++                let result = state.backend.set_primary_gpu(&mut state.niri, &render_node);
++                let _ = tx.send_blocking(result);
++            });
++
++            let result = rx
++                .recv()
++                .await
++                .map_err(|_| String::from("error switching primary GPU"))?;
++            result?;
++            Response::Handled
++        }
++        Request::ReleaseGpu { render_node } => {
++            let (tx, rx) = async_channel::bounded(1);
++
++            ctx.event_loop.insert_idle(move |state| {
++                let result = state.backend.release_gpu(&mut state.niri, &render_node);
++                let _ = tx.send_blocking(result);
++            });
++
++            let result = rx
++                .recv()
++                .await
++                .map_err(|_| String::from("error releasing GPU"))?;
++            result?;
++            Response::Handled
++        }
+         Request::FocusedOutput => {
+             let (tx, rx) = async_channel::bounded(1);
+             ctx.event_loop.insert_idle(move |state| {
+diff --git a/src/render_helpers/resources.rs b/src/render_helpers/resources.rs
+index 0aa1fed4..2379e957 100644
+--- a/src/render_helpers/resources.rs
++++ b/src/render_helpers/resources.rs
+@@ -91,6 +91,14 @@ impl Resources {
+     }
+ }
+ 
++pub fn is_initialized(renderer: &mut GlesRenderer) -> bool {
++    renderer
++        .egl_context()
++        .user_data()
++        .get::<Rc<RefCell<Resources>>>()
++        .is_some()
++}
++
+ pub fn init(renderer: &mut GlesRenderer) {
+     match Resources::create(renderer) {
+         Ok(resources) => {
+diff --git a/src/render_helpers/shaders/mod.rs b/src/render_helpers/shaders/mod.rs
+index 7be9b159..9926130c 100644
+--- a/src/render_helpers/shaders/mod.rs
++++ b/src/render_helpers/shaders/mod.rs
+@@ -211,6 +211,14 @@ impl Shaders {
+     }
+ }
+ 
++pub fn is_initialized(renderer: &mut GlesRenderer) -> bool {
++    renderer
++        .egl_context()
++        .user_data()
++        .get::<Shaders>()
++        .is_some()
++}
++
+ pub fn init(renderer: &mut GlesRenderer) {
+     let shaders = Shaders::compile(renderer);
+     let data = renderer.egl_context().user_data();

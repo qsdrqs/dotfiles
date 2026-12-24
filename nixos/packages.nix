@@ -322,13 +322,8 @@
       };
     };
 
-  # scaphandre: power consumption metrology agent, used by the laptop
-  # profile's Prometheus exporter. Inlined here because upstream nixpkgs
-  # removed both the package and the
-  # `services.prometheus.exporters.scaphandre` NixOS option in late June
-  # 2026 (marked broken with no upstream progress since Feb 2025). Pin the
-  # last working release (v1.0.2) and apply the riemann-client rustfmt
-  # fixup so it builds under the toolchain in our nixos-unstable input.
+  # Local package for the laptop's Prometheus exporter.
+  # nixpkgs removed Scaphandre; 1.0.3 omits Riemann from the default features.
   scaphandre =
     {
       lib,
@@ -336,50 +331,39 @@
       fetchFromGitHub,
       pkg-config,
       openssl,
-      runCommand,
     }:
-    let
-      version = "1.0.2";
-      base = rustPlatform.buildRustPackage {
-        pname = "scaphandre";
-        inherit version;
-        src = fetchFromGitHub {
-          owner = "hubblo-org";
-          repo = "scaphandre";
-          rev = "v${version}";
-          hash = "sha256-I+cECdpLoIj4yuWXfirwHlcn0Hkm9NxPqo/EqFiBObw=";
-        };
-        cargoHash = "sha256-OIoQ2r/T0ZglF1pe25ND8xe/BEWgP9JbWytJp4k7yyg=";
-        nativeBuildInputs = [ pkg-config ];
-        buildInputs = [ openssl ];
-        # These tests hard-code /sys/class/powercap, which is unavailable in the build sandbox.
-        checkFlags = [
-          "--skip"
-          "exporter_qemu"
-          "--skip"
-          "sensors::powercap_rapl::tests::get_topology_returns_topology_type"
-          "--skip"
-          "sensors::tests::read_core_stats"
-          "--skip"
-          "sensors::tests::read_socket_stats"
-          "--skip"
-          "sensors::tests::read_topology_stats"
-        ];
-        meta = {
-          description = "Electrical power consumption metrology agent";
-          homepage = "https://github.com/hubblo-org/scaphandre";
-          license = lib.licenses.asl20;
-          platforms = [ "x86_64-linux" ];
-          maintainers = [ ];
-          mainProgram = "scaphandre";
-        };
+    rustPlatform.buildRustPackage (finalAttrs: {
+      pname = "scaphandre";
+      version = "1.0.3";
+      src = fetchFromGitHub {
+        owner = "hubblo-org";
+        repo = "scaphandre";
+        rev = "v${finalAttrs.version}";
+        hash = "sha256-lx8AiBtb/Zjq/h0738/XlhGEqOT8SpdhVXw7IvMCfEI=";
       };
-    in
-    base.overrideAttrs (old: {
-      cargoDeps = runCommand "${old.pname}-${old.version}-vendor-patched" { } ''
-        cp -r ${old.cargoDeps} $out
-        chmod -R u+w $out
-        patch -p1 -d $out/source-registry-0 < ${./patches/riemann-client-rustfmt.patch}
-      '';
+      cargoHash = "sha256-OIoQ2r/T0ZglF1pe25ND8xe/BEWgP9JbWytJp4k7yyg=";
+      nativeBuildInputs = [ pkg-config ];
+      buildInputs = [ openssl ];
+      # These tests hard-code /sys/class/powercap, which is unavailable in the build sandbox.
+      checkFlags = [
+        "--skip"
+        "exporter_qemu"
+        "--skip"
+        "sensors::powercap_rapl::tests::get_topology_returns_topology_type"
+        "--skip"
+        "sensors::tests::read_core_stats"
+        "--skip"
+        "sensors::tests::read_socket_stats"
+        "--skip"
+        "sensors::tests::read_topology_stats"
+      ];
+      meta = {
+        description = "Electrical power consumption metrology agent";
+        homepage = "https://github.com/hubblo-org/scaphandre";
+        license = lib.licenses.asl20;
+        platforms = [ "x86_64-linux" ];
+        maintainers = [ ];
+        mainProgram = "scaphandre";
+      };
     });
 }

@@ -1,0 +1,298 @@
+diff --git a/kernel-open/common/inc/nv-lock.h b/kernel-open/common/inc/nv-lock.h
+index 6fa0b10..f9b34c7 100644
+--- a/kernel-open/common/inc/nv-lock.h
++++ b/kernel-open/common/inc/nv-lock.h
+@@ -45,12 +45,20 @@ typedef spinlock_t                nv_spinlock_t;
+ 
+ #define NV_INIT_MUTEX(mutex) sema_init(mutex, 1)
+ 
++bool nv_park_on_unbind_enabled(void);
++
+ static inline int nv_down_read_interruptible(struct rw_semaphore *lock)
+ {
+     while (!down_read_trylock(lock))
+     {
+         if (signal_pending(current))
+             return -EINTR;
++
++        /* Parking can hold the PM write lock for the entire guest session.
++         * The PCI claim precedes resume, so wait for the lock itself. */
++        if (nv_park_on_unbind_enabled())
++            return down_read_interruptible(lock);
++
+         cond_resched();
+     }
+     return 0;
+diff --git a/kernel-open/common/inc/nv-pci.h b/kernel-open/common/inc/nv-pci.h
+index 8a15d47..4623057 100644
+--- a/kernel-open/common/inc/nv-pci.h
++++ b/kernel-open/common/inc/nv-pci.h
+@@ -43,6 +43,7 @@ int nv_pci_register_driver(void);
+ void nv_pci_unregister_driver(void);
+ int nv_pci_count_devices(void);
+ void nv_pci_wait_for_probe_complete(void);
++NvBool nv_pci_has_parked_device(void);
+ NvU8 nv_find_pci_capability(struct pci_dev *, NvU8);
+ int nvidia_dev_get_pci_info(const NvU8 *, struct pci_dev **, NvU64 *, NvU64 *);
+ NvBool nv_pci_is_valid_topology_for_direct_pci(nv_state_t *, struct pci_dev *);
+diff --git a/kernel-open/nvidia/nv-pci.c b/kernel-open/nvidia/nv-pci.c
+index 5aee234..45d10ae 100644
+--- a/kernel-open/nvidia/nv-pci.c
++++ b/kernel-open/nvidia/nv-pci.c
+@@ -1104,6 +1104,214 @@ nv_tdisp_probe_dma_mapping_readiness
+ #endif
+ }
+ 
++/*
++ * Parking keeps the complete driver state of a suspended GPU while the PCI
++ * device is bound to another driver, such as vfio-pci.
++ *
++ * With park_on_unbind set, .remove of a GPU that has been suspended through
++ * /proc/driver/nvidia/suspend releases only what the next driver needs: the
++ * interrupt, the BAR0 region and the PCI enable count. Clients, memory
++ * allocations and the DRM device stay in place. When the same PCI device is
++ * probed again, .probe attaches to the parked state instead of creating a new
++ * device, and a subsequent resume restores the GPU.
++ */
++static bool nv_park_on_unbind;
++module_param_named(park_on_unbind, nv_park_on_unbind, bool, 0644);
++MODULE_PARM_DESC(park_on_unbind,
++                 "Keep the driver state of a suspended GPU when it is unbound");
++
++static nv_linux_state_t *nv_parked_nvl;
++static u64 nv_parked_dma_mask;
++static u64 nv_parked_coherent_dma_mask;
++
++bool nv_park_on_unbind_enabled(void)
++{
++    return READ_ONCE(nv_park_on_unbind);
++}
++NV_EXPORT_SYMBOL(nv_park_on_unbind_enabled);
++
++NvBool nv_pci_has_parked_device(void)
++{
++    return (READ_ONCE(nv_parked_nvl) != NULL);
++}
++
++static NvBool nv_pci_is_parked_device(struct pci_dev *pci_dev)
++{
++    nv_linux_state_t *nvl = READ_ONCE(nv_parked_nvl);
++
++    return ((nvl != NULL) && (nvl->pci_dev == pci_dev));
++}
++
++/* Returns NV_TRUE if the device was parked and .remove has nothing left to do. */
++static NvBool nv_pci_park(struct pci_dev *pci_dev)
++{
++    nv_linux_state_t *nvl = pci_get_drvdata(pci_dev);
++    nv_state_t *nv;
++    NvU8 regs_bar_index = nv_bar_index_to_os_bar_index(pci_dev,
++                                                       NV_GPU_BAR_INDEX_REGS);
++
++    if (!nv_park_on_unbind || pci_dev->is_virtfn)
++    {
++        return NV_FALSE;
++    }
++
++    if (!nvl || (nvl->pci_dev != pci_dev))
++    {
++        return NV_FALSE;
++    }
++
++    nv = NV_STATE_PTR(nvl);
++
++    LOCK_NV_LINUX_DEVICES();
++    down(&nvl->ldata_lock);
++
++    if ((nv_parked_nvl != NULL) ||
++        !(nv->flags & NV_FLAG_SUSPENDED) ||
++        (nv->flags & (NV_FLAG_USES_MSIX | NV_FLAG_SOC_DISPLAY)) ||
++        nv_pcie_is_cxl(pci_dev))
++    {
++        up(&nvl->ldata_lock);
++        UNLOCK_NV_LINUX_DEVICES();
++        pci_err(pci_dev,
++                "park_on_unbind is set, but the GPU is not suspended or is unsupported; removing it normally\n");
++        return NV_FALSE;
++    }
++
++    free_irq(nv->interrupt_line, (void *)nvl);
++    if (nv->flags & NV_FLAG_USES_MSI)
++    {
++        NV_PCI_DISABLE_MSI(pci_dev);
++    }
++
++    release_mem_region(NV_PCI_RESOURCE_START(pci_dev, regs_bar_index),
++                       NV_PCI_RESOURCE_SIZE(pci_dev, regs_bar_index));
++
++    nv_parked_dma_mask = pci_dev->dma_mask;
++    nv_parked_coherent_dma_mask = pci_dev->dev.coherent_dma_mask;
++
++    NV_PCI_DISABLE_DEVICE(pci_dev);
++
++    WRITE_ONCE(nv_parked_nvl, nvl);
++
++    up(&nvl->ldata_lock);
++    UNLOCK_NV_LINUX_DEVICES();
++
++    pci_info(pci_dev, "parked with driver state kept\n");
++
++    return NV_TRUE;
++}
++
++/* Attaches a probed PCI device to its parked state. */
++static int nv_pci_claim(struct pci_dev *pci_dev)
++{
++    nv_linux_state_t *nvl = nv_parked_nvl;
++    nv_state_t *nv = NV_STATE_PTR(nvl);
++    NvU8 regs_bar_index = nv_bar_index_to_os_bar_index(pci_dev,
++                                                       NV_GPU_BAR_INDEX_REGS);
++    unsigned int j;
++    int rc;
++
++    if (pci_enable_device(pci_dev) != 0)
++    {
++        pci_err(pci_dev, "pci_enable_device failed; the GPU stays parked\n");
++        return -EIO;
++    }
++
++    /* The parked state refers to the BARs by CPU address. */
++    for (j = 0; j < NV_GPU_NUM_BARS; j++)
++    {
++        unsigned int i;
++
++        if (nv->bars[j].size == 0)
++        {
++            continue;
++        }
++
++        i = (nv->bars[j].offset - NVRM_PCICFG_BAR_OFFSET(0)) / 4;
++
++        if ((NV_PCI_RESOURCE_START(pci_dev, i) != nv->bars[j].cpu_address) ||
++            (NV_PCI_RESOURCE_SIZE(pci_dev, i) != nv->bars[j].size))
++        {
++            pci_err(pci_dev, "BAR%u moved or changed size; the GPU stays parked\n", i);
++            rc = -EIO;
++            goto err_disable;
++        }
++    }
++
++    if (!request_mem_region(NV_PCI_RESOURCE_START(pci_dev, regs_bar_index),
++                            NV_PCI_RESOURCE_SIZE(pci_dev, regs_bar_index),
++                            nv_device_name))
++    {
++        pci_err(pci_dev, "request_mem_region failed for BAR0; the GPU stays parked\n");
++        rc = -EBUSY;
++        goto err_disable;
++    }
++
++    LOCK_NV_LINUX_DEVICES();
++    down(&nvl->ldata_lock);
++
++    pci_set_drvdata(pci_dev, (void *)nvl);
++
++    pci_dev->dma_mask = nv_parked_dma_mask;
++    pci_dev->dev.coherent_dma_mask = nv_parked_coherent_dma_mask;
++
++    pci_set_master(pci_dev);
++
++#if defined(CONFIG_VGA_ARB)
++    vga_set_legacy_decoding(pci_dev, VGA_RSRC_NONE);
++#endif
++
++#if defined(DPM_FLAG_NO_DIRECT_COMPLETE)
++    dev_pm_set_driver_flags(nvl->dev, DPM_FLAG_NO_DIRECT_COMPLETE);
++#elif defined(DPM_FLAG_NEVER_SKIP)
++    dev_pm_set_driver_flags(nvl->dev, DPM_FLAG_NEVER_SKIP);
++#endif
++
++    if (nv->flags & NV_FLAG_USES_MSI)
++    {
++        rc = pci_enable_msi(pci_dev);
++        if (rc != 0)
++        {
++            pci_err(pci_dev, "pci_enable_msi failed (%d); the GPU stays parked\n", rc);
++            goto err_unlock;
++        }
++    }
++
++    nv->interrupt_line = pci_dev->irq;
++
++    rc = request_threaded_irq(nv->interrupt_line, nvidia_isr,
++                              nvidia_isr_kthread_bh, nv_default_irq_flags(nv),
++                              nv_device_name, (void *)nvl);
++    if (rc != 0)
++    {
++        pci_err(pci_dev, "request_irq failed (%d); the GPU stays parked\n", rc);
++        if (nv->flags & NV_FLAG_USES_MSI)
++        {
++            NV_PCI_DISABLE_MSI(pci_dev);
++        }
++        goto err_unlock;
++    }
++
++    WRITE_ONCE(nv_parked_nvl, NULL);
++
++    up(&nvl->ldata_lock);
++    UNLOCK_NV_LINUX_DEVICES();
++
++    pci_info(pci_dev, "claimed from the parked state\n");
++
++    return 0;
++
++err_unlock:
++    pci_set_drvdata(pci_dev, NULL);
++    up(&nvl->ldata_lock);
++    UNLOCK_NV_LINUX_DEVICES();
++    release_mem_region(NV_PCI_RESOURCE_START(pci_dev, regs_bar_index),
++                       NV_PCI_RESOURCE_SIZE(pci_dev, regs_bar_index));
++err_disable:
++    NV_PCI_DISABLE_DEVICE(pci_dev);
++    return rc;
++}
++
+ /* find nvidia devices and set initial state */
+ static int
+ nv_pci_probe_body
+@@ -1677,6 +1885,11 @@ nv_pci_probe
+     nv_pci_probe_deferred_context_t *probe_ctx = NULL;
+     struct task_struct *thread = NULL;
+ 
++    if (nv_pci_is_parked_device(pci_dev))
++    {
++        return nv_pci_claim(pci_dev);
++    }
++
+     /*
+      * Kthread deferral only helps during module-init when multiple probes
+      * run concurrently via the async worker pool. Later bind/unbind from
+@@ -1950,6 +2163,11 @@ nv_pci_remove(struct pci_dev *pci_dev)
+               NV_PCI_DOMAIN_NUMBER(pci_dev), NV_PCI_BUS_NUMBER(pci_dev),
+               NV_PCI_SLOT_NUMBER(pci_dev), PCI_FUNC(pci_dev->devfn));
+ 
++    if (nv_pci_park(pci_dev))
++    {
++        return;
++    }
++
+     nv_pci_remove_helper(pci_dev, true);
+ }
+ 
+diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
+index 03bc901..2f1e7a6 100644
+--- a/kernel-open/nvidia/nv.c
++++ b/kernel-open/nvidia/nv.c
+@@ -5189,6 +5189,13 @@ nv_set_system_power_state(
+ 
+     if (power_state == NV_POWER_STATE_RUNNING)
+     {
++        /* A parked GPU has no PCI device to resume on until it is claimed. */
++        if (nv_pci_has_parked_device())
++        {
++            status = NV_ERR_INVALID_STATE;
++            goto done;
++        }
++
+         status = nv_resume_devices(pm_action, nv_system_pm_action_depth);
+         up_write(&nv_system_pm_lock);
+     }

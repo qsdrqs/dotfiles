@@ -144,14 +144,34 @@ in
 
         # Begin Temporary fixed version packages
         # freerdp = super.freerdp.override { openh264 = null; };
-        # WiVRn 26.9 leaves layer UBO writes unflushed on non-coherent memory,
-        # causing stereo corruption during head motion. Remove once fixed upstream.
-        # https://github.com/WiVRn/WiVRn/commit/22a819b8c88a1fa03e8d5b8359fed656f23126bb
-        wivrn = super.wivrn.overrideAttrs (oldAttrs: {
-          patches = (oldAttrs.patches or [ ]) ++ [
-            ./patches/wivrn-flush-layer-ubo.patch
-          ];
-        });
+        # Backport the stock WiVRn 26.11 package from nixos-unstable.
+        wivrn =
+          if lib.versionOlder super.wivrn.version "26.11" then
+            super.wivrn.overrideAttrs (
+              finalAttrs: oldAttrs: {
+                version = "26.11";
+                src = super.fetchFromGitHub {
+                  owner = "wivrn";
+                  repo = "wivrn";
+                  tag = "v${finalAttrs.version}";
+                  hash = "sha256-eJZPjkQE+8+4pgpxsih61uTZ0IhVb+BGtPw8deR2C/I=";
+                };
+                monado = oldAttrs.monado.overrideAttrs (_: {
+                  src = super.fetchFromGitLab {
+                    domain = "gitlab.freedesktop.org";
+                    owner = "monado";
+                    repo = "monado";
+                    rev = "8b259763fdd23c46592fd4cdd30b4eea997d4b70";
+                    hash = "sha256-yGkuD2jAG/ACSGkH1Cz8o23wHLtEqtNCUe2kS5OyC68=";
+                  };
+                });
+                meta = oldAttrs.meta // {
+                  license = lib.licenses.gpl3Plus;
+                };
+              }
+            )
+          else
+            super.wivrn;
         # End Temporary fixed version packages
 
         ckb-next = super.ckb-next.overrideAttrs (oldAttrs: {
@@ -340,6 +360,8 @@ in
             # Reclaim dead GPU imports while outputs are off; remove when merged.
             # https://github.com/niri-wm/niri/pull/4550
             ./patches/niri-pr4550-idle-renderer-cleanup.patch
+            # Runtime primary render-device switch for GPU passthrough streaming.
+            ./patches/niri-runtime-gpu-switch.patch
           ];
           postInstall = (oldAttrs.postInstall or "") + ''
             install -Dm0644 README.md resources/default-config.kdl -t $doc/share/doc/niri

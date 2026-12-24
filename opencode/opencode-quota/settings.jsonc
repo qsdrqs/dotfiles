@@ -9,14 +9,18 @@
     "hidden": [
       "deepseek.total_balance.usd",
       "deepseek.granted_balance.usd",
-      "deepseek.topped_up_balance.usd"
+      "deepseek.topped_up_balance.usd",
+      "google-agy-acp.claude_gpt.weekly",
+      "google-agy-acp.claude_gpt.five_hour"
     ]
   },
   "collapsed": {
     "hidden": [
       "deepseek.total_balance.usd",
       "deepseek.granted_balance.usd",
-      "deepseek.topped_up_balance.usd"
+      "deepseek.topped_up_balance.usd",
+      "google-agy-acp.claude_gpt.weekly",
+      "google-agy-acp.claude_gpt.five_hour"
     ]
   },
   "toast": {
@@ -27,7 +31,8 @@
     "off": [
       "openrouter",
       "opencode",
-      "copilot"
+      "copilot",
+      "alibaba-coding-plan"
     ]
   }
 }
