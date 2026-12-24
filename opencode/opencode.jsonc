@@ -544,6 +544,10 @@
         "apiKey": "{env:ABLITERATION_API_KEY}"
       },
       "models": {
+        // Post-train of Kimi K3.1 Pro; limits, pricing, and reasoning variants come from models.dev.
+        "arlen-1": {
+          "name": "Arlen 1 (Kimi K3.1 Pro)"
+        },
         // models.dev does not list Large Flash v2 yet.
         "abliterated-model-large-flash-v2": {
           "name": "Abliterated Large Flash v2",
@@ -721,6 +725,8 @@
     // Detected opencode authentication; opencode-quota added this global provider declaration.
     "opencode": {},
     // Detected google-agy-acp authentication; opencode-quota added this global provider declaration.
-    "google-agy-acp": {}
+    "google-agy-acp": {},
+    // Detected kimi-code-plan-cn authentication; opencode-quota added this global provider declaration.
+    "kimi-code-plan-cn": {}
   }
 }

@@ -39,6 +39,10 @@ papers, and other academic writing.
 - When a limitation is needed, state it precisely as part of the claim,
   scope, conditions, or evidence.
 
+**In principle, present information as unordered lists, not tables for presentations like notion docs, except for results that are naturally tabular.**
+
+Use tables only when the information is inherently structured in rows and columns, such as a dataset or a comparison of multiple items with multiple attributes.
+
 ### Mathematical Formulas
 
 For mathematical notation in OpenCode V2 chat Markdown:

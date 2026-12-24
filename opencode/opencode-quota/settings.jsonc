@@ -11,7 +11,8 @@
       "deepseek.granted_balance.usd",
       "deepseek.topped_up_balance.usd",
       "google-agy-acp.claude_gpt.weekly",
-      "google-agy-acp.claude_gpt.five_hour"
+      "google-agy-acp.claude_gpt.five_hour",
+      "kimi-code-plan-cn.limit.monthly_code"
     ]
   },
   "collapsed": {
