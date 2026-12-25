@@ -514,12 +514,12 @@ diff --git a/src/niri.rs b/src/niri.rs
 index 1412924..8711fa8 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -149,7 +149,7 @@ use crate::input::scroll_tracker::ScrollTracker;
+@@ -151,7 +151,7 @@ use crate::input::scroll_tracker::ScrollTracker;
  use crate::input::{
-     apply_libinput_settings, mods_with_finger_scroll_binds, mods_with_horizontal_wheel_binds,
-     mods_with_mouse_binds, mods_with_tablet_stylus_binds, mods_with_vertical_wheel_binds,
--    TabletData,
-+    DeviceData, TabletData,
+     apply_libinput_settings, has_bind_shadowing_xx_hotkey, mods_with_finger_scroll_binds,
+     mods_with_horizontal_wheel_binds, mods_with_mouse_binds, mods_with_tablet_stylus_binds,
+-    mods_with_vertical_wheel_binds, TabletData,
++    mods_with_vertical_wheel_binds, DeviceData, TabletData,
  };
  use crate::ipc::server::IpcServer;
  use crate::layer::mapped::LayerSurfaceRenderElement;

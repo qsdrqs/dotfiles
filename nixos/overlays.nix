@@ -109,24 +109,6 @@ in
             oldAttrs.postInstall;
         });
 
-        # WayVR 26.8.0 closes capture frame fds before main-thread upload.
-        # Use the owned-frame fix until it reaches a stable release.
-        # https://github.com/wayvr-org/wayvr/commit/11a5c8305bba5a4bc61ed07dbf90e63ce4b4b81f
-        wayvr = super.wayvr.overrideAttrs (finalAttrs: oldAttrs: {
-          version = "26.8.0-unstable-2026-10-18";
-          src = super.fetchFromGitHub {
-            owner = "wayvr-org";
-            repo = "wayvr";
-            rev = "adf852971fa06afcf859dfe8d734493ed1d7004e";
-            hash = "sha256-QjPZYGydnkOk62kVBjqirUHS8J6yUK2PLPP0C3J5K98=";
-          };
-          cargoHash = "sha256-1452r/EUSwCgdLhU0xmNCYUKJD2girlaUMRx21P/5SU=";
-          cargoDeps = super.rustPlatform.fetchCargoVendor {
-            inherit (finalAttrs) pname version src;
-            hash = finalAttrs.cargoHash;
-          };
-        });
-
         tzupdate = super.rustPlatform.buildRustPackage {
           pname = "tzupdate";
           version = "unstable-2025-09-02";
@@ -354,12 +336,14 @@ in
           outputs = (oldAttrs.outputs or [ "out" ]) ++ [ "doc" ];
           patches = (oldAttrs.patches or [ ]) ++ [
             ./patches/niri-pr1856-per-device-tablet-touch.patch
+            # TEMP FIX: the last three diffs in this patch backport
+            # update_virtual_output_primary_scanout() from a newer revision of the
+            # PR; without it, windows on virtual outputs stay suspended. Drop them
+            # when updating this patch to that revision or once the PR is merged.
+            # https://github.com/niri-wm/niri/pull/3800
             ./patches/niri-pr3800-virtual-outputs.patch
             ./patches/niri-vertical-layout.patch
             ./patches/niri-spanned-fullscreen.patch
-            # Reclaim dead GPU imports while outputs are off; remove when merged.
-            # https://github.com/niri-wm/niri/pull/4550
-            ./patches/niri-pr4550-idle-renderer-cleanup.patch
             # Runtime primary render-device switch for GPU passthrough streaming.
             ./patches/niri-runtime-gpu-switch.patch
           ];

@@ -272,9 +272,9 @@ index a172ec5..41ad231 100644
 --- a/niri-config/src/binds.rs
 +++ b/niri-config/src/binds.rs
 @@ -318,6 +318,10 @@ pub enum Action {
-         #[knuffel(property(name = "scope"), default)] MruScope,
-         #[knuffel(property(name = "filter"), default)] MruFilter,
      ),
+     FocusPanelNext,
+     FocusPanelPrevious,
 +    FocusLeft,
 +    FocusRight,
 +    FocusUp,
@@ -294,9 +294,9 @@ index a172ec5..41ad231 100644
      MoveColumnRight(#[knuffel(property(name = "focus"), default = true)] bool),
      MoveColumnToFirst(#[knuffel(property(name = "focus"), default = true)] bool),
 @@ -670,6 +678,10 @@ impl From<niri_ipc::Action> for Action {
-                     Some(niri_ipc::RecentWindowsFilter::AppId) => MruFilter::AppId,
-                 },
              ),
+             niri_ipc::Action::FocusPanelNext {} => Self::FocusPanelNext,
+             niri_ipc::Action::FocusPanelPrevious {} => Self::FocusPanelPrevious,
 +            niri_ipc::Action::FocusLeft {} => Self::FocusLeft,
 +            niri_ipc::Action::FocusRight {} => Self::FocusRight,
 +            niri_ipc::Action::FocusUp {} => Self::FocusUp,
@@ -391,9 +391,9 @@ index d4fbd85..401f29f 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
 @@ -445,6 +445,14 @@ pub enum Action {
-         #[serde(default)]
-         filter: Option<RecentWindowsFilter>,
-     },
+     FocusPanelNext {},
+     /// Focus the previous layer-shell panel with on-demand focus.
+     FocusPanelPrevious {},
 +    /// Focus the window in the physical direction to the left.
 +    FocusLeft {},
 +    /// Focus the window in the physical direction to the right.
@@ -649,9 +649,9 @@ index 04ef00a..951e94b 100644
  use self::pick_color_grab::PickColorGrab;
  use self::pick_window_grab::PickWindowGrab;
 @@ -54,6 +55,7 @@ use self::spatial_movement_grab::SpatialMovementGrab;
- use crate::dbus::freedesktop_a11y::KbMonBlock;
  #[cfg(feature = "dbus")]
  use crate::dbus::gnome_shell::GlobalShortcutsPortalBinds;
+ use crate::input::click_grab::ClickGrab;
 +use crate::layout::axis::PhysicalAxis;
  use crate::layout::scrolling::ScrollDirection;
  use crate::layout::{ActivateWindow, LayoutElement as _};
@@ -6650,8 +6650,8 @@ index 03a0d4a..743e64d 100644
 +        Action::MoveRight => String::from("Move Right"),
 +        Action::MoveUp => String::from("Move Up"),
 +        Action::MoveDown => String::from("Move Down"),
-         Action::FocusWorkspaceDown => String::from("Switch Workspace Down"),
-         Action::FocusWorkspaceUp => String::from("Switch Workspace Up"),
+         Action::FocusWorkspaceDown(_) => String::from("Switch Workspace Down"),
+         Action::FocusWorkspaceUp(_) => String::from("Switch Workspace Up"),
          Action::MoveColumnToWorkspaceDown(_) => String::from("Move Column to Workspace Down"),
 diff --git a/src/ui/mru.rs b/src/ui/mru.rs
 index 6650388..e36b36a 100644

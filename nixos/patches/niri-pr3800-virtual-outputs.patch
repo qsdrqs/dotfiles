@@ -2444,3 +2444,62 @@ index 0000000..e6d891d
 +    let touch_output = f.niri().output_for_touch(None).unwrap().clone();
 +    assert_eq!(touch_output, virt);
 +}
+diff --git a/src/backend/headless.rs b/src/backend/headless.rs
+index 60bf97c..9c50ee5 100644
+--- a/src/backend/headless.rs
++++ b/src/backend/headless.rs
+@@ -402,6 +402,10 @@ impl Headless {
+         output: &Output,
+         target_presentation_time: Duration,
+     ) -> RenderResult {
++        if let Some(renderer) = self.renderer.as_mut() {
++            niri.update_virtual_output_primary_scanout(renderer, output);
++        }
++
+         let now = get_monotonic_time();
+ 
+         let states = RenderElementStates::default();
+diff --git a/src/backend/tty.rs b/src/backend/tty.rs
+index 1099c67..5156eea 100644
+--- a/src/backend/tty.rs
++++ b/src/backend/tty.rs
+@@ -1898,6 +1898,9 @@ impl Tty {
+ 
+         let is_virtual = VirtualOutputMarker::is_virtual(output);
+         if is_virtual {
++            self.with_primary_renderer(|renderer| {
++                niri.update_virtual_output_primary_scanout(renderer, output)
++            });
+             return self.render_virtual_output(niri, output, target_presentation_time);
+         }
+ 
+diff --git a/src/niri.rs b/src/niri.rs
+index c63726a..831fedf 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -5760,6 +5760,25 @@ impl Niri {
+         backend.set_output_on_demand_vrr(self, output, current);
+     }
+ 
++    pub fn update_virtual_output_primary_scanout(
++        &mut self,
++        renderer: &mut GlesRenderer,
++        output: &Output,
++    ) {
++        let ctx = RenderCtx {
++            renderer,
++            target: RenderTarget::Output,
++            xray: None,
++        };
++        let elements = self.render_to_vec(ctx, output, true);
++
++        let mut damage_tracker = OutputDamageTracker::from_output(output);
++        match damage_tracker.damage_output(1, &elements) {
++            Ok((_, states)) => self.update_primary_scanout_output(output, &states),
++            Err(err) => warn!("error computing virtual output visibility: {err:?}"),
++        }
++    }
++
+     pub fn update_primary_scanout_output(
+         &mut self,
+         output: &Output,

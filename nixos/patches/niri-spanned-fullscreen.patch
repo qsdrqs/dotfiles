@@ -236,7 +236,7 @@ index 90bb982..10934b0 100644
          // When rendering above the top layer, we put the regular monitor elements first.
          // Otherwise, we will render all layer-shell pop-ups and the top layer on top.
          if mon.render_above_top_layer() {
-@@ -5626,16 +5671,23 @@ impl Niri {
+@@ -5764,16 +5809,24 @@ impl Niri {
              );
          }
  
@@ -247,24 +247,32 @@ index 90bb982..10934b0 100644
          // The reason to do this at all is that it keeps track of whether the surface is visible or
          // not in a unified way with the pointer surfaces, which makes the logic elsewhere simpler.
  
--        for mapped in self.layout.windows_for_output(output) {
+-        for mapped in self.layout.windows_for_output_mut(output) {
 +        let spanning = self
-+            .spanned_fullscreen_for_output(output)
-+            .map(|(mapped, _)| &mapped.window);
-+        for mapped in self.windows_rendered_on_output(output) {
++            .spanned_fullscreen
++            .as_ref()
++            .filter(|span| span.covers_output(output))
++            .map(|span| &span.window);
++        self.layout.with_windows_mut(|mapped, owner| {
              let win = &mapped.window;
 +            let is_spanned = spanning == Some(win);
++            if !is_spanned && owner != Some(output) {
++                return;
++            }
              let offscreen_data = mapped.offscreen_data();
--            let offscreen_data = offscreen_data.as_ref();
-+            let offscreen_data = if is_spanned {
-+                None
-+            } else {
-+                offscreen_data.as_ref()
-+            };
+             let mut found_visible = false;
  
              win.with_surfaces(|surface, states| {
                  let primary_scanout_output = states
-@@ -5676,7 +5728,18 @@ impl Niri {
+@@ -5783,6 +5836,6 @@ impl Niri {
+                 let mut id = Id::from_wayland_resource(surface);
+
+-                if let Some(data) = &*offscreen_data {
++                if let Some(data) = offscreen_data.as_ref().filter(|_| !is_spanned) {
+                     // We have offscreen data; it's likely that all surfaces are on it.
+                     if data.states.element_was_presented(id.clone()) {
+                         // If the surface was presented to the offscreen, use the offscreen's id.
+@@ -5826,6 +5879,17 @@ impl Niri {
                      output,
                      None,
                      render_element_states,
@@ -283,8 +291,16 @@ index 90bb982..10934b0 100644
 +                    },
                  );
              });
-         }
-@@ -5789,13 +5852,21 @@ impl Niri {
+@@ -5841,7 +5905,7 @@ impl Niri {
+             // a different monitor, that check had already passed, and will only run on the next
+             // event loop iteration. But that's not a big deal; the frame callback timer runs every
+             // second anyway.
+-        }
++        });
+
+         let xray = &self.output_state[output].xray;
+         let xray_bg = xray.background[RenderTarget::Output as usize].borrow();
+@@ -5938,13 +6002,21 @@ impl Niri {
      ) {
          let _span = tracy_client::span!("Niri::send_dmabuf_feedbacks");
  

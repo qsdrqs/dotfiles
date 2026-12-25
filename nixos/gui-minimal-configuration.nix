@@ -2,7 +2,7 @@
 let
   # Cloud-only voice input addon: the Doubao ASR backend runs in the vinput
   # daemon, so the local sherpa-onnx runtime is not needed.
-  fcitx5VoiceInput = inputs.fcitx5-vinput.packages.${pkgs.stdenv.hostPlatform.system}.fcitx5-vinput-lite;
+  fcitx5VoiceInput = pkgs.fcitx5-vinput-lite;
 
   hyprlandPackages = with pkgs; [
     # Add waybar package here due to: https://github.com/Alexays/Waybar/issues/3300
@@ -25,11 +25,9 @@ in
   nix.settings = {
     substituters = [
       "https://hyprland.cachix.org"
-      "https://fcitx5-vinput.cachix.org"
     ];
     trusted-public-keys = [
       "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
-      "fcitx5-vinput.cachix.org-1:XpX3AA6+dDIX4qJhb1QM7sbTwX6/qSlGvW8Z5NK6XdU="
     ];
   };
 
