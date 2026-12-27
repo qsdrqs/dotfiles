@@ -47,6 +47,11 @@ Running applications:
   session: a running instance takes over the launch and opens the window on the
   user's desktop. Firefox holds a profile lock and will not start while the
   user's instance runs.
+- `python3 "$AGENT" exec -- COMMAND ARGS...` replaces the process with a
+  foreground command in the agent desktop's Wayland, X11, and private D-Bus
+  environment while stripping main-session variables and keeping non-session
+  caller variables. Use it when a command needs exit status, stdio, or daemon
+  inheritance of the agent desktop environment (such as `chrome-devtools-cli`).
 - `python3 "$AGENT" chrome [-- URL...]` opens Chrome on the copied profile, so
   web logins work; later calls open URLs in the same agent Chrome. Open links
   with this command, not `xdg-open`, which would hand them to the user's running
@@ -60,6 +65,39 @@ Running applications:
   applications use their built-in dialogs, their notifications are dropped, and
   GTK settings changes are not saved. X11 applications run through
   xwayland-satellite; `status` reports `x11Display`.
+
+### Chrome DevTools in the agent desktop
+
+- **When not to use Chrome DevTools**: For automated online courses, watching
+  course videos, or automated task completion (such as clicking through lessons,
+  quizzes, check-ins, or routine platform tasks), do not use Chrome DevTools in
+  principle; drive the browser with native mouse and keyboard input through
+  `computer-use` (`agent_desktop.py chrome` and `desktop.py`).
+- **Default pairing (launch mode over private pipe)**: For general web reading,
+  DOM/network inspection, or headed browsing with existing logins inside the
+  agent desktop, start `chrome-devtools-cli` in launch mode (`--headless=false`,
+  which uses `--remote-debugging-pipe` with no localhost TCP port) via
+  `agent_desktop.py exec`, targeting `google-chrome-stable` and the
+  `chromeProfile` path reported by `agent_desktop.py start`/`status`. Pass
+  `--ignoreDefaultChromeArg=--password-store=basic`,
+  `--ignoreDefaultChromeArg=--use-mock-keychain`,
+  `--chromeArg=--password-store=gnome-libsecret`, `--chromeArg=--no-first-run`,
+  `--chromeArg=--no-default-browser-check`, `--chromeArg=--disable-sync`, and
+  `--chromeArg=--mute-audio` (omit `--mute-audio` when audio is needed). Use a
+  dedicated `--sessionId` (UUID or hex-and-dash ID, or
+  `CHROME_DEVTOOLS_SESSION_ID`) so this daemon does not replace a default attach
+  daemon, and run `"$CDT" stop` before `agent_desktop.py stop`. See the
+  `chrome-devtools-cli` skill's `references/profile-copy.md` for the full command.
+- **Never expose `--remote-debugging-port`**: Do not pass
+  `--remote-debugging-port` and attach via `--browserUrl` on the copied profile;
+  it opens an unauthenticated localhost CDP endpoint with access to decrypted
+  credentials.
+- **Fallback (`--autoConnect` with in-desktop approval)**: Only when Chrome is
+  already running via `agent_desktop.py chrome` with state that must not be
+  restarted, or when the user wants to approve debugging manually over VNC,
+  enable `chrome://inspect/#remote-debugging` in Chrome, connect with
+  `--autoConnect --userDataDir="$CHROME_PROFILE"`, and approve the debugging
+  dialog inside the agent desktop (via VNC or visual `computer-use`).
 
 Watching and taking over:
 

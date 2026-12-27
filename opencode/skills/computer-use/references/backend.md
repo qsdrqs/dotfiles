@@ -169,8 +169,12 @@ cgroup, so `stop` (`systemctl --user stop`: SIGTERM, SIGKILL after 10 s, then
 deleted. A left-button holder left by `mouse-down` runs outside the unit; `stop`
 terminates it first so it releases the button while the compositor still runs.
 If the unit is still active afterwards, `stop` fails and keeps the files.
-`spawn`, `chrome` and `vnc` refuse to run when the secrets bridge does not own
-its name. Recorded end-to-end times: `start` 0.65 s, `stop` 0.4 s.
+`spawn`, `exec`, `chrome` and `vnc` refuse to run when the secrets bridge does
+not own its name. `exec` runs outside the systemd unit by stripping
+`BLOCKED_ENV` and `BLOCKED_ENV_PREFIXES` from the caller environment,
+overlaying agent session endpoints (`AGENT_SESSION_KEYS`) from `agent.env`, and
+calling `os.execvpe`; long-lived daemons started through `exec` must be stopped
+before `agent_desktop.py stop`. Recorded end-to-end times: `start` 0.65 s, `stop` 0.4 s.
 
 `start` on an active unit returns its status with `alreadyRunning: true`.
 Otherwise it stops remnants, recreates the runtime directory with mode 0700,

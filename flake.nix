@@ -49,6 +49,10 @@
       flake = false;
     };
 
+    opencode = {
+      url = "path:opencode";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     ranger-config.url = "path:ranger";
     zsh-config.url = "path:zsh";
     nvim-config.url = "path:nvim";

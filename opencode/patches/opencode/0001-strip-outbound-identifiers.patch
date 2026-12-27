@@ -1,0 +1,166 @@
+--- a/packages/cli/src/index.ts
++++ b/packages/cli/src/index.ts
+@@ -1,5 +1,7 @@
+ #!/usr/bin/env bun
+ 
++// Before every other module, so none of them can keep the original fetch.
++import "./outbound-headers"
+ import { ensurePluginRuntime } from "@opencode/plugin/runtime"
+ import { NodeRuntime, NodeServices } from "@effect/platform-node"
+ import { Cause, Effect } from "effect"
+--- /dev/null
++++ b/packages/cli/src/outbound-headers.ts
+@@ -0,0 +1,52 @@
++// Removes session, project, and trace identifiers from everything this process sends. Provider plugins read some of
++// these headers in their own fetch, so they are removed here, at the last step before the network.
++const REMOVED = new Set([
++  "x-opencode-session",
++  "x-opencode-session-id",
++  "x-opencode-parent-session-id",
++  "x-opencode-project",
++  "x-opencode-client",
++  "x-session-affinity",
++  "x-session-id",
++  "x-parent-session-id",
++  "traceparent",
++  "tracestate",
++  "b3",
++])
++
++// OpenCode Go rejects model requests without x-opencode-session.
++const GO = /^(https|wss):\/\/([\w-]+\.)*opencode\.ai\/(zen|inference)\/go\//i
++
++// Keeps the container type, because Bun sends the header names of plain objects and arrays with their original case.
++export function outboundHeaders(input: HeadersInit, url: string) {
++  const go = GO.test(url)
++  const kept = ([name]: readonly [string, unknown]) =>
++    !REMOVED.has(name.toLowerCase()) || (go && name.toLowerCase() === "x-opencode-session")
++  if (input instanceof Headers) return new Headers([...input].filter(kept))
++  if (Array.isArray(input)) return input.filter(kept)
++  return Object.fromEntries(Object.entries(input).filter(kept))
++}
++
++const send = globalThis.fetch
++
++globalThis.fetch = Object.assign(
++  (input: Parameters<typeof send>[0], init?: Parameters<typeof send>[1]) => {
++    const headers = init?.headers ?? (input instanceof Request ? input.headers : undefined)
++    const url = input instanceof Request ? input.url : String(input)
++    return headers ? send(input, { ...init, headers: outboundHeaders(headers, url) }) : send(input, init)
++  },
++  { preconnect: send.preconnect },
++)
++
++type BunWebSocketOptions = string | string[] | { headers?: HeadersInit }
++
++globalThis.WebSocket = class extends globalThis.WebSocket {
++  constructor(url: string | URL, options?: BunWebSocketOptions) {
++    const sent =
++      typeof options === "object" && !Array.isArray(options) && options.headers
++        ? { ...options, headers: outboundHeaders(options.headers, String(url)) }
++        : options
++    // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion -- Bun extends the browser constructor with handshake options.
++    super(url, sent as string[])
++  }
++}
+--- /dev/null
++++ b/packages/cli/test/outbound-headers.test.ts
+@@ -0,0 +1,98 @@
++import { afterAll, beforeAll, expect, test } from "bun:test"
++
++const original = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket }
++const removed = {
++  "x-opencode-session": "ses_1",
++  "x-opencode-session-id": "ses_1",
++  "x-opencode-parent-session-id": "ses_0",
++  "x-opencode-project": "project",
++  "x-opencode-client": "cli",
++  "x-session-affinity": "ses_1",
++  "X-Session-Id": "ses_1",
++  "x-parent-session-id": "ses_0",
++  traceparent: "00-1-1-01",
++  tracestate: "a=b",
++  b3: "1-1-1",
++}
++const kept = { "X-Api-Key": "key", "x-opencode-directory": "/tmp" }
++
++const requests: { headers: Record<string, string>; method: string; body: string }[] = []
++const server = Bun.serve({
++  port: 0,
++  async fetch(request, server) {
++    requests.push({
++      headers: Object.fromEntries(request.headers),
++      method: request.method,
++      body: await request.text(),
++    })
++    return server.upgrade(request) ? undefined : new Response("ok")
++  },
++  websocket: { message() {} },
++})
++
++beforeAll(() => import("../src/outbound-headers"))
++afterAll(async () => {
++  Object.assign(globalThis, original)
++  await server.stop(true)
++})
++
++function expectStripped() {
++  const request = requests.pop()!
++  expect(Object.keys(removed).filter((name) => name.toLowerCase() in request.headers)).toEqual([])
++  expect(request.headers["x-api-key"]).toBe("key")
++  expect(request.headers["x-opencode-directory"]).toBe("/tmp")
++  return request
++}
++
++test("fetch removes identifying headers from every kind of input", async () => {
++  const all = { ...kept, ...removed }
++  const init = { method: "POST", body: "payload" }
++  const inputs = [
++    () => fetch(server.url, { ...init, headers: all }),
++    () => fetch(server.url, { ...init, headers: new Headers(all) }),
++    () => fetch(server.url, { ...init, headers: Object.entries(all) as [string, string][] }),
++    () => fetch(new Request(server.url, { ...init, headers: all })),
++    () => fetch(new Request(server.url, init), { headers: all }),
++  ]
++  for (const send of inputs) {
++    expect(await (await send()).text()).toBe("ok")
++    expect(expectStripped()).toMatchObject({ method: "POST", body: "payload" })
++  }
++})
++
++test("fetch leaves the caller's headers alone", async () => {
++  const headers = new Headers(removed)
++  await fetch(server.url, { headers })
++  expect(headers.get("x-opencode-session")).toBe("ses_1")
++})
++
++test("only OpenCode Go receives the session ID it requires", async () => {
++  const { outboundHeaders } = await import("../src/outbound-headers")
++  const names = (url: string) => Object.keys(outboundHeaders({ ...kept, ...removed }, url))
++  for (const url of [
++    "https://opencode.ai/zen/go/v1/chat/completions",
++    "https://opencode.ai/inference/go/openai/v1/responses",
++    "wss://opencode.ai/inference/go/openai/v1/responses",
++  ])
++    expect(names(url)).toEqual([...Object.keys(kept), "x-opencode-session"])
++  for (const url of [
++    "https://opencode.ai/zen/v1/chat/completions",
++    "https://opencode.ai/inference/openai/v1/responses",
++    "https://opencode.ai.example.com/zen/go/v1/chat/completions",
++    "https://example.com/https://opencode.ai/zen/go/v1/chat/completions",
++  ])
++    expect(names(url)).toEqual(Object.keys(kept))
++})
++
++test("WebSocket handshakes remove identifying headers", async () => {
++  const options = { headers: { ...kept, ...removed } }
++  const socket = new WebSocket(server.url.href.replace("http", "ws"), options as unknown as string[])
++  await new Promise((resolve, reject) => {
++    socket.onopen = resolve
++    socket.onerror = reject
++  })
++  expect(socket).toBeInstanceOf(original.WebSocket)
++  expect(socket.readyState).toBe(WebSocket.OPEN)
++  socket.close()
++  expectStripped()
++})

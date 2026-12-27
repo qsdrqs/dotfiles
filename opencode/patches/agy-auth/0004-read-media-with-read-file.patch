@@ -1,0 +1,134 @@
+Let agy read images, PDFs, audio and video with its built-in read_file. Media
+in MCP results is dropped, or reaches the model as a file path once it passes
+about 10 KB (google-antigravity/antigravity-cli#1828). A PreToolUse hook denies
+every other file type, so OpenCode permission rules still cover those reads.
+
+--- a/agy-plugin/agents/opencode.md
++++ b/agy-plugin/agents/opencode.md
+@@ -4,12 +4,12 @@
+ mainAgent: true
+ subagent: false
+ enable_mcp_tools: true
+-tools: []
++tools: [read_file]
+ ---
+ 
+ You are the model behind OpenCode. All OpenCode tools are exposed through one MCP server.
+ 
+ - Call OpenCode tools only with `call_mcp_tool` and `ServerName: "opencode-bridge_bridge"`.
+ - Tool parameter signatures are provided in the system prompt; call tools directly without reading schema files first.
+-- Read files with the OpenCode `read` tool through `call_mcp_tool`, so OpenCode permission rules apply.
++- Read images, PDFs, audio and video with the built-in `read_file`. Read every other file with the OpenCode `read` tool through `call_mcp_tool`, so OpenCode permission rules apply.
+ - Never call any other MCP server.
+--- /dev/null
++++ b/agy-plugin/media-only.mjs
+@@ -0,0 +1,19 @@
++// PreToolUse hook: limits agy's read_file to media, so OpenCode permission rules cover every other read.
++// The plugin is global in agy; only processes started by OpenCode have the bridge URL set.
++import { readFileSync } from "node:fs";
++
++const MEDIA = /\.(png|jpe?g|gif|webp|heic|heif|bmp|pdf|wav|mp3|m4a|aac|flac|ogg|opus|mp4|mov|webm|mkv|avi|mpe?g)$/i;
++
++function isMedia() {
++  try {
++    return MEDIA.test(JSON.parse(readFileSync(0, "utf8")).toolCall.args.Path);
++  } catch {
++    return false; // agy runs the tool when a hook fails, so bad input has to be denied here.
++  }
++}
++
++const denied = {
++  decision: "deny",
++  reason: "read_file only reads images, PDFs, audio and video. Use the OpenCode read tool through call_mcp_tool.",
++};
++process.stdout.write(JSON.stringify(!isMedia() && process.env.AGY_ACP_BRIDGE_URL ? denied : {}));
+--- a/agy-plugin/plugin.json
++++ b/agy-plugin/plugin.json
+@@ -1,5 +1,5 @@
+ {
+   "name": "opencode-bridge",
+-  "version": "1.2.0",
++  "version": "1.3.0",
+   "description": "Bridges OpenCode tools into agy over MCP for the google-agy-acp provider"
+ }
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -32,6 +32,7 @@
+ var BRIDGE_TOOL_NAME = "call_mcp_tool";
+ var ALLOWED_BUILTINS = /* @__PURE__ */ new Set([
+   "list_resources",
++  "read_file",
+   "read_resource",
+   "manage_task"
+ ]);
+@@ -847,7 +848,7 @@
+ }
+ 
+ // src/acp/agy-plugin.ts
+-var AGY_PLUGIN_VERSION = "1.2.0";
++var AGY_PLUGIN_VERSION = "1.3.0";
+ var AGY_PLUGIN_NOTICE = `google-agy-acp installed the agy plugin "opencode-bridge" into agy's global plugins (~/.gemini/config/plugins/) so agy can call OpenCode tools. Remove it with: agy plugin uninstall opencode-bridge`;
+ function bridgeLaunchEnv(versions = process.versions) {
+   return versions.bun ? { BUN_BE_BUN: "1" } : void 0;
+@@ -876,6 +877,9 @@
+   }
+   throw new Error("agy-plugin template directory not found");
+ }
++function shellQuote(value) {
++  return `'${value.replaceAll("'", "'\\''")}'`;
++}
+ async function makeWritable(dir) {
+   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+     await chmod(path5.join(entry.parentPath, entry.name), entry.isDirectory() ? 493 : 420);
+@@ -898,6 +902,14 @@
+   };
+   await writeFile(path5.join(dir, "mcp_config.json"), `${JSON.stringify(config, null, 2)}
+ `);
++  const command = [
++    ...Object.entries(o.launchEnv ?? {}).map(([key, value]) => `${key}=${shellQuote(value)}`),
++    shellQuote(o.nodePath),
++    shellQuote(path5.join(dir, "media-only.mjs"))
++  ].join(" ");
++  const hooks = { "media-only-read-file": { PreToolUse: [{ matcher: "read_file", hooks: [{ command, timeout: 10 }] }] } };
++  await writeFile(path5.join(dir, "hooks.json"), `${JSON.stringify(hooks, null, 2)}
++`);
+   return dir;
+ }
+ async function readStamp(file) {
+@@ -1675,7 +1687,7 @@
+   return "";
+ }
+ function cancelledCallText(toolName) {
+-  return `agy cancelled ${toolName} because another call in the same step was denied or failed. Retry it; to read a file, use the OpenCode read tool.`;
++  return `agy cancelled ${toolName} because another call in the same step was denied or failed. Retry it; to read a text file, use the OpenCode read tool.`;
+ }
+ var AGY_RETRY_LINE = /^\s*⚠ API error \(attempt \d+\): (?:RESOURCE_EXHAUSTED|UNAVAILABLE|INTERNAL|DEADLINE_EXCEEDED|OVERLOADED|[^\n]*\bcode (?:429|500|502|503|504)\b)[^\n]*\s*$/;
+ var AGY_RATE_LIMIT_LINE = /^\s*⚠ ((?:RESOURCE_EXHAUSTED \(code 429\)|NON_RETRYABLE_QUOTA_EXCEEDED|(?:5-hour (?:third-party )?)?[Uu]sage limit reached|(?:(?:[Tt]hird-party|[Ii]ndividual) )?[Qq]uota reached)[^\n]*?)\s*$/;
+@@ -1845,7 +1857,8 @@
+ var ALLOW_KINDS = ["allow_once", "allow_always"];
+ var REJECT_KINDS = ["reject_once", "reject_always"];
+ function decidePermission(req) {
+-  const allowed = classifyToolCall(req.toolCall ?? { toolCallId: "" }).kind === "bridge";
++  const cls = classifyToolCall(req.toolCall ?? { toolCallId: "" });
++  const allowed = cls.kind === "bridge" || cls.kind === "builtin" && cls.toolName === "read_file";
+   const options = req.options ?? [];
+   for (const kind of allowed ? ALLOW_KINDS : REJECT_KINDS) {
+     const option = options.find((o) => o.kind === kind);
+@@ -2528,7 +2541,7 @@
+     return first ? `- ${sig}: ${first}` : `- ${sig}`;
+   });
+   return [
+-    "OpenCode tools are available through the call_mcp_tool built-in with ServerName opencode-bridge_bridge. Pass the tool arguments in Arguments, following each signature below (? marks optional; [T] is an array of T). Read files with the OpenCode read tool through call_mcp_tool; agy built-in read_file is disabled. Available tools:",
++    "OpenCode tools are available through the call_mcp_tool built-in with ServerName opencode-bridge_bridge. Pass the tool arguments in Arguments, following each signature below (? marks optional; [T] is an array of T). Read images, PDFs, audio and video with the built-in read_file, and every other file with the OpenCode read tool through call_mcp_tool. Available tools:",
+     ...lines
+   ].join("\n");
+ }
+@@ -3566,7 +3579,7 @@
+       out.error(
+         new AgyAcpError(
+           "other",
+-          `agy tried to use the built-in tool "${outcome.toolName}", which the google-agy-acp provider does not allow. The turn was cancelled.${outcome.toolName === "read_file" ? " To read a file, use the OpenCode read tool through call_mcp_tool." : ""}`
++          `agy tried to use the built-in tool "${outcome.toolName}", which the google-agy-acp provider does not allow. The turn was cancelled.`
+         )
+       );
+       return { kind: "ended" };

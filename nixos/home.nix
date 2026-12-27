@@ -6,6 +6,20 @@
   ...
 }:
 let
+  opencodeProfile = "${homeDir}/.local/state/nix/profiles/opencode";
+  opencodeLink = path: config.lib.file.mkOutOfStoreSymlink "${opencodeProfile}/${path}";
+  opencodeActivate = pkgs.writeShellApplication {
+    name = "opencode-profile";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.jq
+    ];
+    runtimeEnv = {
+      OPENCODE_PROFILE = opencodeProfile;
+      OPENCODE_BUNDLE = "${inputs.opencode.packages.${pkgs.stdenv.hostPlatform.system}.bundle}";
+    };
+    text = builtins.readFile ./scripts/opencode-profile.sh;
+  };
   packages = builtins.mapAttrs (name: value: pkgs.callPackage value { }) (import ./packages.nix);
   echoerr = pkgs.writeShellScriptBin "echoerr" ''
     echo "$@" 1>&2
@@ -52,6 +66,10 @@ in
     source = "${packages.editor-wrapped}/bin/editor-wrapped";
     target = ".local/bin/editor-wrapped";
   };
+  home.file.".local/bin/opencode".source = opencodeLink "bin/opencode";
+  home.file.".local/bin/opencode2".source = opencodeLink "bin/opencode2";
+  home.file.".config/opencode/nix-plugins".source = opencodeLink "plugins";
+  home.file.".local/libexec/opencode-profile".source = lib.getExe opencodeActivate;
 
   # This value determines the Home Manager release that your
   # configuration is compatible with. This helps avoid breakage
@@ -220,6 +238,12 @@ in
           fi
         '') touchConfigs}
       '';
+    opencode-profile = lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ] ''
+      # Reapplying the same generation at boot preserves an independent switch.
+      if [[ ! -e "${opencodeProfile}" || "''${oldGenPath:-}" != "$newGenPath" ]]; then
+        run ${lib.getExe opencodeActivate}
+      fi
+    '';
     opencode-config =
       let
         files = [

@@ -1,0 +1,29 @@
+{
+  "name": "opencode-vim",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "opencode-vim",
+      "dependencies": {
+        "@vimee/core": "^0.3.0",
+        "diff": "^9.0.0"
+      }
+    },
+    "node_modules/@vimee/core": {
+      "version": "0.3.0",
+      "resolved": "https://registry.npmjs.org/@vimee/core/-/core-0.3.0.tgz",
+      "integrity": "sha512-aC44fw6HhmjrbJMafAk3oUZIDpFbgNebbDsWwMIFD0WwnOUZPETgzU3HYQetmwz0e38JY3I/g8CJXRQjspgJZw==",
+      "license": "MIT"
+    },
+    "node_modules/diff": {
+      "version": "9.0.0",
+      "resolved": "https://registry.npmjs.org/diff/-/diff-9.0.0.tgz",
+      "integrity": "sha512-svtcdpS8CgJyqAjEQIXdb3OjhFVVYjzGAPO8WGCmRbrml64SPw/jJD4GoE98aR7r25A0XcgrK3F02yw9R/vhQw==",
+      "license": "BSD-3-Clause",
+      "engines": {
+        "node": ">=0.3.1"
+      }
+    }
+  }
+}

@@ -2777,6 +2777,103 @@
         "type": "github"
       }
     },
+    "opencode": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "opencode-agy-auth": "opencode-agy-auth",
+        "opencode-claude-auth": "opencode-claude-auth",
+        "opencode-quota": "opencode-quota",
+        "opencode-scoped-notifications": "opencode-scoped-notifications",
+        "opencode-vim": "opencode-vim",
+        "upstream": "upstream",
+        "web-release": "web-release"
+      },
+      "locked": {
+        "path": "opencode",
+        "type": "path"
+      },
+      "original": {
+        "path": "opencode",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "opencode-agy-auth": {
+      "flake": false,
+      "locked": {
+        "lastModified": 499162500,
+        "narHash": "sha256-uCjz5lA18dDeNndhd1iSGCmfBDyAorEJBt2D0Lx4/+A=",
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/@anthonyhaussman/opencode-agy-auth/-/opencode-agy-auth-1.6.4.tgz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/@anthonyhaussman/opencode-agy-auth/-/opencode-agy-auth-1.6.4.tgz"
+      }
+    },
+    "opencode-claude-auth": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796070066,
+        "narHash": "sha256-Y260EgL0RmVDoB48WopvRsJoUr+En1YhHyY5Q1tcxVI=",
+        "owner": "griffinmartin",
+        "repo": "opencode-claude-auth",
+        "rev": "d842212392690d121061576225a2400d190dcea3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "griffinmartin",
+        "ref": "v3.0.1",
+        "repo": "opencode-claude-auth",
+        "type": "github"
+      }
+    },
+    "opencode-quota": {
+      "flake": false,
+      "locked": {
+        "lastModified": 499162500,
+        "narHash": "sha256-7xtMyLv6pCkXfiTms/iiZYwnyI0+K2FTlUAEVwsv3YA=",
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/@slkiser/opencode-quota/-/opencode-quota-6.7.1.tgz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/@slkiser/opencode-quota/-/opencode-quota-6.7.1.tgz"
+      }
+    },
+    "opencode-scoped-notifications": {
+      "flake": false,
+      "locked": {
+        "dir": "scoped-notifications",
+        "lastModified": 1797452544,
+        "narHash": "sha256-tSqdG58XQTw+tJu/fVRiNLdEgyO4P5z389gp+mMSEBA=",
+        "owner": "joelmoss",
+        "repo": "opencode-plugins",
+        "rev": "f8a3e4c880db83f84f73de4055ce6fde3c761f02",
+        "type": "github"
+      },
+      "original": {
+        "dir": "scoped-notifications",
+        "owner": "joelmoss",
+        "repo": "opencode-plugins",
+        "type": "github"
+      }
+    },
+    "opencode-vim": {
+      "flake": false,
+      "locked": {
+        "lastModified": 499162500,
+        "narHash": "sha256-tsgfaFRhM+t1Q4rAd63HnknNZHkVR1M6bmqAge0N9fg=",
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/opencode-vim/-/opencode-vim-0.0.30.tgz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/opencode-vim/-/opencode-vim-0.0.30.tgz"
+      }
+    },
     "pantranDOTnvim": {
       "flake": false,
       "locked": {
@@ -3102,6 +3199,7 @@
         "nixpkgs-stable-old": "nixpkgs-stable-old",
         "nur": "nur",
         "nvim-config": "nvim-config",
+        "opencode": "opencode",
         "ranger-config": "ranger-config",
         "rtl88x2bu-dkms": "rtl88x2bu-dkms",
         "tmux-continuum": "tmux-continuum",
@@ -3555,6 +3653,28 @@
         "type": "github"
       }
     },
+    "upstream": {
+      "inputs": {
+        "nixpkgs": [
+          "opencode",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797928588,
+        "narHash": "sha256-pkiPyOek0zTL6rzXarDC2mvJOozJckXx/H6IpHxELoc=",
+        "owner": "anomalyco",
+        "repo": "opencode",
+        "rev": "e78283a2217c8c7501c5b45a4687ab1781f8e8c2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "anomalyco",
+        "ref": "v2.6.7",
+        "repo": "opencode",
+        "type": "github"
+      }
+    },
     "vCoolorDOTvim": {
       "flake": false,
       "locked": {
@@ -3832,6 +3952,19 @@
         "owner": "Alexays",
         "repo": "Waybar",
         "type": "github"
+      }
+    },
+    "web-release": {
+      "flake": false,
+      "locked": {
+        "lastModified": 499162500,
+        "narHash": "sha256-1KvSsCHK+tIlGtOks71Na3zm8RCa4eqiqqMUXKokCuQ=",
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz"
       }
     },
     "which-keyDOTnvim": {

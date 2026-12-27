@@ -1,5 +1,7 @@
 git:
   autoFetch: false
+update:
+  method: never
 customCommands:
   - key: "<c-a>"
     description: "Pick AI commit (single/multi)"

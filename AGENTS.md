@@ -28,8 +28,10 @@ nix build path:.#homeConfigurations.<name>.activationPackage
 # Evaluate a single NixOS module for syntax errors
 nix eval path:.#nixosConfigurations.<name>.config.system.build.toplevel --no-build
 
-# Update all flake inputs
+# Update the general flake inputs
 ./update_nix.sh
+# Update OpenCode and its external plugins
+./update_opencode.py
 # Update a single sub-flake
 cd nvim && nix flake update
 ```
@@ -97,7 +99,7 @@ statix check nixos/
 
 - **Indent**: 4 spaces (per `.editorconfig`).
 - **Encoding**: UTF-8, no BOM.
-- **Docstrings**: Module-level docstring explaining usage and behavior (see `codex_notifier.py`).
+- **Docstrings**: Module-level docstring explaining usage and behavior.
 
 ### General
 
@@ -112,6 +114,7 @@ statix check nixos/
 | Component | Entry Point | Config Location |
 |-----------|------------|-----------------|
 | NixOS | `flake.nix` | `nixos/` |
+| OpenCode | `opencode/flake.nix` | `opencode/` |
 | Neovim | `.nvimrc.lua` | `nvim/lua/dotfiles/` |
 | Yazi | `yazi/init.lua` | `yazi/` |
 | Tmux | `.tmux.conf` | `.tmux.conf.local` |
@@ -155,7 +158,64 @@ statix check nixos/
 - `.vim/`, `after/` - Vim compatibility layer (shared with Neovim via symlink)
 - `tools/` - utility scripts
 
-### OpenCode Skills (`opencode/`)
+### OpenCode (`opencode/`)
+
+`opencode/flake.nix` pins the CLI and each external plugin separately. `opencode/plugins.nix` builds those inputs, and the `plugins` output copies them into one aggregate directory. `opencode/web.nix` compiles the web UI from the CLI source using the target system's packages. The repository is the source of truth: never patch files in `/nix/store` or the generated `~/.config/opencode/nix-plugins/` directory.
+
+#### Installing plugins
+
+Choose the packaging path that matches the plugin:
+
+- **Repo-local plugin**: Put it in `opencode/plugins/<name>/` for automatic discovery. It needs no flake input, Nix package, runtime lock, or `plugins` config entry. Edit the repo copy, not a linked copy under `~/.config/opencode/`.
+- **Published npm plugin**: Verify the stable release and its exact tarball URL in the npm registry, then add an `opencode-<name>` input with that URL and `flake = false` in `opencode/flake.nix`. The generic builder in `opencode/plugins.nix` uses `opencode/locks/opencode-<name>.json` for runtime dependencies. Run `./update_opencode.py` from the repository root after adding the input. It first runs `nix flake lock path:./opencode` so new inputs are discovered before querying updates, generates a missing dependency lock when needed, and validates the package. It also checks all existing OpenCode pins for updates and fails when `opencode/opencode.jsonc` or `opencode/cli.json` references a `./nix-plugins/<name>` path without a matching flake input, so review the complete diff rather than assuming it only added the plugin.
+- **Source-built or custom external plugin**: Add a pinned source input and override its generic entry with an explicit derivation in `opencode/plugins.nix`, following `opencode-claude-auth`. Reuse the upstream dependency lock where possible. If the package needs a new fixed-output dependency hash or lock update path, extend `update_opencode.py` to maintain it; do not bypass the hash check.
+
+Enable an external server plugin, or a package containing both server and UI parts, in `opencode/opencode.jsonc`:
+
+```jsonc
+"plugins": [
+  "./nix-plugins/opencode-<name>"
+]
+```
+
+Put a terminal-only plugin in `opencode/cli.json` instead. Check whether the active `cli.json` is a separate file before editing it, preserve its local settings, and verify that the referenced plugin directory exists. One config entry loads every part of a package; do not add the same package to both files.
+
+Build the individual package and aggregate before activation:
+
+```bash
+nix build --no-link 'path:./opencode#opencode-<name>' path:./opencode#plugins
+```
+
+The `bundle` output pairs the CLI with the plugin aggregate. On NixOS and standalone installations, `nixos/home.nix` links `~/.local/bin/opencode`, `~/.local/bin/opencode2`, and `~/.config/opencode/nix-plugins` through the dedicated profile at `~/.local/state/nix/profiles/opencode`. Building the sub-flake alone leaves the profile unchanged. Plugin config changes reload without a service restart.
+
+#### Patching OpenCode or an external plugin
+
+1. Identify the exact source pin in `opencode/flake.nix` and `opencode/flake.lock`. Make a writable temporary copy of that source. When extending an existing patch stack, apply the existing patches in filename order before making the new change.
+2. Make the smallest source change that implements the requested behavior. Patch the CLI source for host changes. For a source-built plugin, patch its source so the normal build regenerates its output. For a prebuilt npm package with `dontBuild = true`, patch the shipped files that OpenCode actually loads; editing only its unbuilt TypeScript source has no runtime effect.
+3. Export only the new diff as an ordered `NNNN-short-description.patch`, including any added or deleted files. Use `a/...` and `b/...` paths relative to the corresponding source root, with no temporary-directory or Nix-store paths. A temporary Git repository with the already-patched source as its baseline is a convenient way to generate an incremental diff.
+4. Put CLI patches in `opencode/patches/opencode/`. Put plugin patches in `opencode/patches/<plugin>/`, where `<plugin>` is the input name without the leading `opencode-`, such as `claude-auth`. Put web UI patches in `opencode/patches/web/`, with the same repository-root paths as CLI patches. The build discovers `*.patch` files automatically and applies them in filename order.
+5. Build the affected host or plugin and run relevant existing upstream tests. For behavioral changes, compare pristine and patched builds with local fixtures or mocks. Confirm that each new patch appears in the final Git diff and is not ignored.
+6. Build the affected output for both supported Linux architectures before deployment. Replace `<output>` with `opencode`, `plugins`, or an individual plugin output name:
+
+   ```bash
+   nix build --no-link \
+     'path:.#.inputs_.opencode.packages.x86_64-linux.<output>' \
+     'path:.#.inputs_.opencode.packages.aarch64-linux.<output>'
+   ```
+
+   Build the `plugins` aggregate as well when changing plugin packaging or the aggregate itself.
+
+If a source-only patch fails, fix the patch or its ordering rather than weakening the build. If dependency manifests or locks change, regenerate the corresponding locks and fixed-output hashes through the update workflow. Do not patch generated dependency directories.
+
+#### Updating and activating
+
+Run `./update_opencode.py` for version updates. It selects stable `vX.Y.Z` Git tags and npm `latest` releases, refreshes locks and supported dependency hashes, and builds both Linux architectures with the local patches in a temporary copy before writing changes back. Plugin inputs added directly to `opencode/flake.nix` are picked up and checked in the same run, and config references without a matching input fail explicitly. If a patch no longer applies to a new upstream version, rebase the patch onto that exact version and rerun the update; do not simply drop the patch. Review all pin, lock, hash, and patch changes before activation.
+
+Activate Home Manager once to initialize the profile and links. Use `./switch_opencode.sh` to activate the current checkout's bundle for this machine, or `./switch_opencode.sh --rollback` to select the previous generation. Both leave the lock files unchanged. Home Manager and `snr-switch` use the active generation's `~/.local/libexec/opencode-profile` helper. It selects the pinned bundle only when the profile differs.
+
+After activation, verify the CLI and plugin paths. The profile helper warns when the running OpenCode service uses a different executable, including a different build of the same version. Do not commit, push, activate, or restart the service without the authorization required elsewhere in these instructions.
+
+#### Skills
 
 - `opencode/skills/` holds skills authored and maintained in this repo. Do not copy, vendor, or commit an upstream third-party skill's files into it.
 - Track a third-party skill by its upstream reference, keeping upstream as the source of truth so updates flow from upstream.

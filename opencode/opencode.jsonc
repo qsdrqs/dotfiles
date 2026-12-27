@@ -1,8 +1,8 @@
 {
   "plugins": [
-    "opencode-claude-auth@latest",
-    "@slkiser/opencode-quota@latest",
-    "@anthonyhaussman/opencode-agy-auth"
+    "./nix-plugins/opencode-claude-auth",
+    "./nix-plugins/opencode-quota",
+    "./nix-plugins/opencode-agy-auth"
     // "opencode-claude-auth",
     // "opencode-gemini-auth@latest",
     // "oh-my-opencode-slim",
@@ -26,7 +26,6 @@
       "model": "openai/gpt-5.6-luna-fast"
     }
   },
-  "share": "disabled",
   "mcp": {
     "servers": {
       // "chrome-devtools": {

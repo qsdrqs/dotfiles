@@ -273,7 +273,12 @@ snr-switch() {
     # bash ./install.sh nixpre || return 1
     trap "cd ${original_pwd}" INT
 
-    nixos-rebuild switch --sudo --ask-sudo-password --flake path:.#$@
+    nixos-rebuild switch --sudo --ask-sudo-password --flake path:.#$@ || return
+    # An unchanged Home Manager generation skips activation.
+    local sync="$HOME/.local/libexec/opencode-profile"
+    if [[ -x "$sync" ]]; then
+        "$sync"
+    fi
 }
 snr-boot() {
     local original_pwd=$(pwd)

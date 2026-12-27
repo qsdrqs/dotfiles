@@ -1,0 +1,376 @@
+--- a/packages/desktop/apps/desktop/Cargo.toml
++++ b/packages/desktop/apps/desktop/Cargo.toml
+@@ -82,7 +82,6 @@
+ opencode-feature-terminal-surface = { path = "../../features/terminal-surface" }
+ opencode-feature-tick-cadence = { path = "../../features/tick-cadence" }
+ opencode-feature-timeline-extras = { path = "../../features/timeline-extras" }
+-opencode-feature-tips = { path = "../../features/tips" }
+ opencode-feature-windows = { path = "../../features/windows" }
+ opencode-feature-workspace-tools = { path = "../../features/workspace-tools" }
+ opencode-kernel = { path = "../../crates/opencode-kernel" }
+--- a/packages/desktop/apps/desktop/src/exports.rs
++++ b/packages/desktop/apps/desktop/src/exports.rs
+@@ -51,7 +51,7 @@
+ pub(crate) use crate::workspace::{
+     lifecycle::{
+         background_notice, idle, jobs, keep_awake, launch, new_session, new_worktree, page_sign_in, reconnect, restore, rune_mcp, start_location,
+-        served, storage, tips,
++        served, storage, web_splits,
+     },
+     projects,
+     search::{fulltext, home_search, project_switcher, recent_page, switcher, transcript_index},
+--- a/packages/desktop/apps/desktop/src/kernel.rs
++++ b/packages/desktop/apps/desktop/src/kernel.rs
+@@ -265,7 +265,7 @@
+     b.with_feature(&crate::switcher::SwitcherFeature);
+     b.with_feature(&crate::surfaces::terminal::TerminalSurfaceFeature);
+     b.with_feature(&crate::todos::TimelineExtrasFeature);
+-    b.with_feature(&crate::tips::TipsFeature);
++    b.with_feature(&crate::web_splits::WebSplitsFeature);
+     b.with_feature(&crate::new_worktree::WorkspaceToolsFeature);
+     b.with_feature(&crate::tabs::navigation::NavigationFeature);
+     b.with_feature(&crate::tabs::sections::SidebarSectionsFeature);
+@@ -596,11 +596,11 @@
+     b.schedule(stage::REACT_STATUS, "session_state.poll", |s, _, tx| crate::session_state::poll(s, tx))
+         .after("reconnect.poll")
+         .per_server(|s, _, tx| { crate::session_state::poll(s, tx); false });
+-    // Known: `tips.poll` can push a toast polled here, and closing an undo-delete toast calls
+-    // `undo::toast_closed` -> `send_delete` before `REACT_SHELL`; precaution: `session_state.poll`
+-    // reads `sessions` before an undo-delete toast commits.
++    // Known: closing an undo-delete toast calls `undo::toast_closed` -> `send_delete` before
++    // `REACT_SHELL`; precaution: `session_state.poll` reads `sessions` before an undo-delete toast
++    // commits.
+     b.schedule(stage::REACT_STATUS, "status_toast.poll", |s, now, tx| crate::status_toast::poll(s, now, tx))
+-        .after_all(&["session_state.poll", "tips.poll"]);
++        .after("session_state.poll");
+ 
+     b.schedule(stage::REACT_SHELL, "layout_state.poll", |s, now, tx| crate::layout_state::poll(s, now, tx));
+     b.schedule(stage::REACT_SHELL, "session.landing", |s, _, tx| s.resolve_landing(tx));
+--- a/packages/desktop/apps/desktop/src/shell/chrome/status_toast.rs
++++ b/packages/desktop/apps/desktop/src/shell/chrome/status_toast.rs
+@@ -1,6 +1,6 @@
+ //! Desktop host adapter for `opencode_ui::toast` (`crates/opencode-ui`).
+ //!
+-//! Defines desktop-only toast actions (rewind undo, deferred undo, onboarding tips, crash recovery
++//! Defines desktop-only toast actions (rewind undo, deferred undo, crash recovery
+ //! buttons, and plugin buttons) and implements [`ToastHost`] for [`App`].
+ 
+ pub use opencode_ui::toast::{
+@@ -58,8 +58,6 @@
+     UndoRewind(UndoRewind),
+     /// Puts back what the toast says was done (`crate::undo`): its offer goes with the toast.
+     Undo,
+-    /// A tip's Install (`crate::tips`): the tip is done and its page opens.
+-    Tip(crate::tips::queue::Tip),
+     /// Built-in recovery button (`crate::crash_notice`).
+     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+     Native(NativeButton),
+@@ -149,11 +147,6 @@
+                 label: opencode_i18n::t!("session.rewind.toast.undo").to_owned(),
+                 dedup: "undo".to_owned(),
+             },
+-            DesktopToastAction::Tip(tip) => ActionMeta {
+-                key: "toast-tip-install",
+-                label: tip.install().to_owned(),
+-                dedup: tip.install().to_owned(),
+-            },
+             DesktopToastAction::Native(_) | DesktopToastAction::Plugin(_) | DesktopToastAction::Updater(_) => {
+                 ActionMeta { key: "toast-action", label: String::new(), dedup: String::new() }
+             }
+@@ -172,11 +165,6 @@
+         }
+     }
+ 
+-    fn custom_action_blocks_escape(&self, action: &DesktopToastAction) -> bool {
+-        // A tip isn't a failure: it stays until its own × (Sonner's toasts take no Escape).
+-        matches!(action, DesktopToastAction::Tip(_))
+-    }
+-
+     fn on_custom_action(&mut self, id: u64, action: DesktopToastAction, tx: &mut Tx) {
+         match action {
+             DesktopToastAction::Undo => {
+@@ -188,10 +176,6 @@
+                 dismiss_id(self, id);
+                 self.undo_rewind(undo, tx);
+             }
+-            DesktopToastAction::Tip(tip) => {
+-                dismiss_id(self, id);
+-                crate::tips::installed(self, id, tip, tx);
+-            }
+             DesktopToastAction::Native(button) => match button {
+                 NativeButton::OpenSkippedSession => crate::crash_notice::open_anyway(self, id, tx),
+                 NativeButton::ExportLogs => self.export_logs(),
+@@ -228,10 +212,6 @@
+         }
+     }
+ 
+-    fn on_dismissed(&mut self, id: u64, tx: &mut Tx) {
+-        crate::tips::dismissed(self, id, tx);
+-    }
+-
+     fn on_closed(&mut self, id: u64) {
+         crate::undo::toast_closed(self, id);
+         crate::crash_notice::toast_closed(self, id);
+@@ -333,16 +313,6 @@
+     show(s, e, Some(crate::undo::SECS))
+ }
+ 
+-/// Shows `tip` until the person closes it or presses Install (`tips/model.ts`: `persistent`,
+-/// one action); its id.
+-pub fn tip(s: &mut App, tip: crate::tips::queue::Tip) -> u64 {
+-    let e = Entry {
+-        action: Some(ToastAction::Custom(DesktopToastAction::Tip(tip))),
+-        ..Entry::new(tip.title(), Some(tip.description().to_owned()), true)
+-    };
+-    show(s, e, None)
+-}
+-
+ /// A call titled `what` failed with `wire`: why and what next, the server's words quoted where
+ /// it gave them, built from the typed error (`crate::errors`).
+ pub fn failed_wire(s: &mut App, what: &str, wire: &opencode_kit::wire_error::WireError) {
+--- a/packages/desktop/apps/desktop/src/shell/perf/breakdown/caches.rs
++++ b/packages/desktop/apps/desktop/src/shell/perf/breakdown/caches.rs
+@@ -524,7 +524,7 @@
+ }
+ 
+ /// Estimates heap bytes owned by shortcut overrides (`keymap::overrides`), popup menu state
+-/// (`app.popup`), native menubar handle registry (`menubar`), onboarding tips cache (`TIPS`),
++/// (`app.popup`), native menubar handle registry (`menubar`),
+ /// and deep-link delivery/lookup queues (`app.services.deep_links`, `deep_links::LOOKUPS`).
+ pub(super) fn keymap_and_popups_bytes(app: &App) -> usize {
+     let slots = &app.kernel.slots;
+@@ -532,7 +532,6 @@
+         .saturating_add(size_of::<crate::popup::Popup>())
+         .saturating_add(rune::Tracked::untracked(&app.popup).estimated_bytes())
+         .saturating_add(crate::menubar::estimated_bytes())
+-        .saturating_add(crate::tips::estimated_bytes(app))
+         .saturating_add(rune::Tracked::untracked(&app.services.deep_links).estimated_bytes())
+         .saturating_add(
+             slots
+--- a/packages/desktop/apps/desktop/src/shell/view/mod.rs
++++ b/packages/desktop/apps/desktop/src/shell/view/mod.rs
+@@ -337,8 +337,6 @@
+                     }
+                 }
+             }
+-            // The coordinator's `tip` opens on the window's `focus`.
+-            changed |= crate::tips::on_focus(s, focused);
+             changed |= crate::plugin_host::ui::titlebar_pill::on_window_focus(s, focused, tx);
+             if !changed && rune::tracked::current_mutation_epoch() == epoch_before && crate::plugin_host::epoch() == plugin_before {
+                 tx.live_only();
+--- a/packages/desktop/apps/desktop/src/workspace/lifecycle/mod.rs
++++ b/packages/desktop/apps/desktop/src/workspace/lifecycle/mod.rs
+@@ -12,4 +12,4 @@
+ pub mod served;
+ pub mod start_location;
+ pub mod storage;
+-pub mod tips;
++pub mod web_splits;
+--- a/packages/desktop/apps/desktop/src/workspace/lifecycle/tips.rs
++++ /dev/null
+@@ -1,140 +0,0 @@
+-//! Desktop host adapter for `opencode-feature-tips` (`features/tips`).
+-
+-// `deny` instead of `forbid`: `disclosure_split`, `media_split`, `table_split`, and
+-// `tool_details_split` expand `#[rune::split]` with `#[allow(unsafe_code)]` under
+-// `all(target_arch = "wasm32", rune_wasm_split)`.
+-#![deny(unsafe_code)]
+-
+-#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+-mod disclosure_split;
+-#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+-mod media_split;
+-#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+-mod table_split;
+-#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+-mod tool_details_split;
+-
+-pub use opencode_feature_tips::*;
+-
+-use opencode_kernel::{Feature, KernelBuilder, Slot};
+-use rune::Tx;
+-
+-use crate::App;
+-
+-static TIPS: Slot<Tips> = Slot::new();
+-
+-#[cfg(feature = "perf-monitor")]
+-pub(crate) fn estimated_bytes(app: &App) -> usize {
+-    app.kernel.slots.try_untracked(&TIPS).map_or(0, Tips::estimated_bytes)
+-}
+-
+-impl TipsHost for App {
+-    fn tips(&self) -> &Tips {
+-        self.kernel.slots.get(&TIPS)
+-    }
+-
+-    fn tips_untracked(&self) -> &Tips {
+-        self.kernel.slots.untracked(&TIPS)
+-    }
+-
+-    fn tips_mut(&mut self) -> &mut Tips {
+-        self.kernel.slots.get_mut(&TIPS)
+-    }
+-
+-    fn is_connected(&self) -> bool {
+-        !crate::reconnect::down(self)
+-    }
+-
+-    fn is_window_open(&self) -> bool {
+-        !self.plugins.window_blurred.get() && self.toast.stack.page() == rune_kit::ToastPage::Shown
+-    }
+-
+-    fn is_touch_device(&self) -> bool {
+-        session_view::style::hover_none()
+-    }
+-
+-    fn route_key(&self) -> TipRoute {
+-        let version = rune::Tracked::version(&self.route);
+-        self.kernel
+-            .slots
+-            .untracked(&TIPS)
+-            .cached_route(version, || {
+-                TipRoute::from_hash(rune::Tracked::untracked(&self.route))
+-            })
+-    }
+-
+-    fn browse_installed(&self) -> Option<bool> {
+-        self.mcp_servers("").map(|list| list.iter().any(|m| m.name == "browse"))
+-    }
+-
+-    fn sync_mcp(&mut self) {
+-        App::sync_mcp(self, "");
+-    }
+-
+-    fn read_json(&self, ns: &str, key: &str) -> Option<serde_json::Value> {
+-        crate::storage::json(ns, key)
+-    }
+-
+-    fn write_json(&self, ns: &str, key: &str, val: &serde_json::Value) {
+-        crate::storage::set_json(ns, key, val);
+-    }
+-
+-    fn show_tip_toast(&mut self, tip: Tip) -> u64 {
+-        crate::status_toast::tip(self, tip)
+-    }
+-
+-    fn dismiss_toast(&mut self, id: u64) {
+-        crate::status_toast::dismiss_id(self, id);
+-    }
+-}
+-
+-/// Kernel feature registration for paced one-time tips.
+-pub struct TipsFeature;
+-
+-impl Feature<App> for TipsFeature {
+-    fn id(&self) -> &'static str {
+-        "feature.tips"
+-    }
+-
+-    fn register(&self, builder: &mut KernelBuilder<App>) {
+-        builder.register_slot(&TIPS);
+-        #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+-        {
+-            table_split::register(builder);
+-            builder.add_setup("attachment_media.waker", media_split::setup_waker);
+-            builder.add_setup("disclosure_motion.waker", disclosure_split::setup_waker);
+-            builder.add_close("disclosure_motion.close", disclosure_split::on_close);
+-            builder.add_setup("popup_menus.waker", crate::popup::split::setup_waker);
+-            builder.add_setup("tool_details.waker", tool_details_split::setup_waker);
+-            builder.add_close("tool_details.close", tool_details_split::on_close);
+-        }
+-        // Known: reads `reconnect::down` via `is_connected()`.
+-        builder
+-            .schedule(crate::tick::stage::REACT_STATUS, "tips.poll", |s, _, tx| poll_system(s, tx))
+-            .after("reconnect.poll");
+-    }
+-}
+-
+-#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+-fn poll_system(s: &mut App, tx: &mut Tx) -> bool {
+-    poll(s, tx) | table_split::poll(s, tx)
+-}
+-
+-#[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+-fn poll_system(s: &mut App, tx: &mut Tx) -> bool {
+-    poll(s, tx)
+-}
+-
+-#[cfg(not(target_arch = "wasm32"))]
+-fn force_scene(s: &mut App, tip: Tip) {
+-    crate::scenes::open_scene(s);
+-    s.finish_stream();
+-    let _ = opencode_feature_tips::force(s, tip);
+-}
+-
+-#[cfg(not(target_arch = "wasm32"))]
+-rune_register::register!(crate::scenes::SCENE_LIST: crate::scenes::Scene = [
+-    ("tip-browse", |s| force_scene(s, Tip::Browse)),
+-    ("tip-hex", |s| force_scene(s, Tip::Hex)),
+-    ("tip-mobile", |s| force_scene(s, Tip::Mobile)),
+-]);
+--- /dev/null
++++ b/packages/desktop/apps/desktop/src/workspace/lifecycle/web_splits.rs
+@@ -0,0 +1,41 @@
++//! Registers the lazy WebAssembly split chunks for tables, media, disclosures, menus, and tool details.
++
++// `deny` instead of `forbid`: the modules below expand `#[rune::split]` with
++// `#[allow(unsafe_code)]` under `all(target_arch = "wasm32", rune_wasm_split)`.
++#![deny(unsafe_code)]
++
++#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
++mod disclosure_split;
++#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
++mod media_split;
++#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
++mod table_split;
++#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
++mod tool_details_split;
++
++use opencode_kernel::{Feature, KernelBuilder};
++
++use crate::App;
++
++pub struct WebSplitsFeature;
++
++impl Feature<App> for WebSplitsFeature {
++    fn id(&self) -> &'static str {
++        "feature.web_splits"
++    }
++
++    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
++    fn register(&self, builder: &mut KernelBuilder<App>) {
++        table_split::register(builder);
++        builder.add_setup("attachment_media.waker", media_split::setup_waker);
++        builder.add_setup("disclosure_motion.waker", disclosure_split::setup_waker);
++        builder.add_close("disclosure_motion.close", disclosure_split::on_close);
++        builder.add_setup("popup_menus.waker", crate::popup::split::setup_waker);
++        builder.add_setup("tool_details.waker", tool_details_split::setup_waker);
++        builder.add_close("tool_details.close", tool_details_split::on_close);
++        builder.schedule(crate::tick::stage::REACT_STATUS, "table_split.poll", |s, _, tx| table_split::poll(s, tx));
++    }
++
++    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
++    fn register(&self, _: &mut KernelBuilder<App>) {}
++}
+--- a/packages/desktop/Cargo.toml
++++ b/packages/desktop/Cargo.toml
+@@ -41,7 +41,6 @@
+     "features/terminal-surface",
+     "features/tick-cadence",
+     "features/timeline-extras",
+-    "features/tips",
+     "features/updater",
+     "features/windows",
+     "features/workspace-tools",
+--- a/packages/desktop/features/tick-cadence/src/skip_flags.rs
++++ b/packages/desktop/features/tick-cadence/src/skip_flags.rs
+@@ -150,7 +150,7 @@
+         | "servers.health" | "projects.home" | "launch.trace"
+         | "appearance.poll" | "text_rendering.poll" | "language.poll" | "diag_capture.poll"
+         | "export_logs.poll" | "install_cli.poll"
+-        | "office.poll" | "glitch.poll" | "open_in.poll" | "tips.poll"
++        | "office.poll" | "glitch.poll" | "open_in.poll" | "table_split.poll"
+         | "automations.poll" | "snooze-tabs.poll"
+         | "session_menu.unread" | "session_menu.preferences" => {
+             SKIP_SAME_FRAME | SKIP_QUIET

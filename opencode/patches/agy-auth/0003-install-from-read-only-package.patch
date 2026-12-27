@@ -1,0 +1,32 @@
+Install the agy bridge plugin when this package is read-only, as in the Nix
+store. The copy kept the read-only modes and writing its config failed (EACCES).
+
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -687,7 +687,7 @@ var AgyProcessPoolRegistry = class {
+ import path7 from "path";
+ 
+ // src/acp/agy-plugin.ts
+-import { chmod, cp, mkdir, readFile, writeFile } from "fs/promises";
++import { chmod, cp, mkdir, readdir, readFile, writeFile } from "fs/promises";
+ import { existsSync } from "fs";
+ import path5 from "path";
+ import { fileURLToPath as fileURLToPath2 } from "url";
+@@ -876,10 +876,17 @@ function agyPluginTemplateDir() {
+   }
+   throw new Error("agy-plugin template directory not found");
+ }
++async function makeWritable(dir) {
++  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
++    await chmod(path5.join(entry.parentPath, entry.name), entry.isDirectory() ? 493 : 420);
++  }
++}
+ async function materializeAgyPlugin(o) {
+   const dir = path5.join(o.dataDir, "agy-plugin", o.version);
+   await mkdir(dir, { recursive: true });
++  await makeWritable(dir);
+   await cp(o.templateDir, dir, { recursive: true, force: true });
++  await makeWritable(dir);
+   const config = {
+     mcpServers: {
+       bridge: {

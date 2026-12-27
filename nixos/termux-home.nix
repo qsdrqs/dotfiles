@@ -28,7 +28,6 @@ in
   ];
   home.packages = with pkgs; [
     gcc
-    opencode
     claude-code
   ];
   home.sessionVariables = {

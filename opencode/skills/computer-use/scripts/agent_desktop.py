@@ -4,6 +4,7 @@
 Usage: agent_desktop.py start
        agent_desktop.py status
        agent_desktop.py spawn -- COMMAND [ARGS...]
+       agent_desktop.py exec -- COMMAND [ARGS...]
        agent_desktop.py chrome [--audio] [-- CHROME_ARGS...]
        agent_desktop.py vnc
        agent_desktop.py stop
@@ -21,7 +22,9 @@ private bus and forwards it to the main session bus, so agent applications can
 use the user's keyring. Chrome runs on a reflink copy of the user's profile that
 is made at start and deleted at stop.
 
-Every command prints one JSON object and exits 1 on failure.
+Every command except exec prints one JSON object and exits 1 on failure; exec
+replaces the process with the target command and prints a JSON error only on
+preflight failure.
 """
 
 import argparse
@@ -64,6 +67,7 @@ AGENT_ENV = {
     "XDG_SEAT": "seat-agent", "NIRI_BACKEND": "headless",
     "XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "niri",
 }
+AGENT_SESSION_KEYS = frozenset(AGENT_ENV) | BLOCKED_ENV
 SAFE_PATH = re.compile(r"[A-Za-z0-9_./+-]+")
 ERRORS = (OSError, ValueError, KeyError, subprocess.TimeoutExpired)
 
@@ -623,6 +627,25 @@ def spawn(args):
     return {"spawned": niri_spawn(command)}
 
 
+def exec_env(agent_env):
+    environment = {
+        key: value for key, value in os.environ.items()
+        if key not in BLOCKED_ENV and not key.startswith(BLOCKED_ENV_PREFIXES)
+    }
+    for key in AGENT_SESSION_KEYS:
+        if key in agent_env:
+            environment[key] = agent_env[key]
+    return environment
+
+
+def exec_command(args):
+    command = remainder(args.argv)
+    if not command:
+        raise ValueError("exec requires a command after --")
+    _, env = require_running()
+    os.execvpe(command[0], command, exec_env(env))
+
+
 def chrome(args):
     require_running()
     copy = chrome_copy()
@@ -657,7 +680,10 @@ def stop(args):
     return {"running": False, "removed": cleanup(runtime_dir())}
 
 
-COMMANDS = {"start": start, "status": status, "spawn": spawn, "chrome": chrome, "vnc": vnc, "stop": stop}
+COMMANDS = {
+    "start": start, "status": status, "spawn": spawn, "exec": exec_command,
+    "chrome": chrome, "vnc": vnc, "stop": stop,
+}
 
 
 def make_parser():
@@ -667,6 +693,8 @@ def make_parser():
     commands.add_parser("status", help="Report the agent desktop endpoints")
     spawn_parser = commands.add_parser("spawn", help="Run a command inside the agent desktop; put it after --")
     spawn_parser.add_argument("argv", nargs=argparse.REMAINDER, metavar="COMMAND")
+    exec_parser = commands.add_parser("exec", help="Run a command in the agent desktop environment; put it after --")
+    exec_parser.add_argument("argv", nargs=argparse.REMAINDER, metavar="COMMAND")
     chrome_parser = commands.add_parser("chrome", help="Open the copied Chrome profile inside the agent desktop; extra Chrome arguments go after --")
     chrome_parser.add_argument("--audio", action="store_true", help="Start Chrome with audio instead of --mute-audio")
     chrome_parser.add_argument("argv", nargs=argparse.REMAINDER, metavar="CHROME_ARGS")

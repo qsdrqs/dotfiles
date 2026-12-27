@@ -79,3 +79,50 @@ Stop the copy's daemon, verify its browser has exited, then remove only the
 specific `directory` returned by the helper. The copy contains authentication
 data: do not commit, upload, or retain it as a reusable artifact. Browser changes
 stay in the copy; remote actions such as submitting forms still take effect.
+
+## Headed browser in the computer-use agent desktop
+
+When a site blocks headless Chrome or needs an isolated headed browser with
+existing logins without touching the user's desktop, start the `computer-use`
+agent desktop (`agent_desktop.py start`) and reuse its `chromeProfile` copy
+(`~/.cache/computer-use-agent/google-chrome`) with `google-chrome-stable`.
+
+Launch `chrome-devtools-cli` in launch mode (`--headless=false`, which uses
+`--remote-debugging-pipe` with no localhost TCP port) through
+`agent_desktop.py exec` so the daemon and Chrome inherit the agent desktop's
+Wayland display and private D-Bus secrets bridge. Use a dedicated hex-and-dash
+session ID (for example a UUID in `CHROME_DEVTOOLS_SESSION_ID` or `--sessionId`)
+so the daemon does not replace a default attach daemon:
+
+```sh
+export CHROME_DEVTOOLS_SESSION_ID="<uuid>"
+export BROWSER="$(command -v google-chrome-stable)"
+export CHROME_PROFILE="$HOME/.cache/computer-use-agent/google-chrome"
+
+CDT_TIMEOUT=30s python3 "$AGENT" exec -- "$CDT" start \
+  --executablePath="$BROWSER" \
+  --userDataDir="$CHROME_PROFILE" \
+  --headless=false \
+  --ignoreDefaultChromeArg=--password-store=basic \
+  --ignoreDefaultChromeArg=--use-mock-keychain \
+  --chromeArg=--password-store=gnome-libsecret \
+  --chromeArg=--no-first-run \
+  --chromeArg=--no-default-browser-check \
+  --chromeArg=--disable-sync \
+  --chromeArg=--mute-audio \
+  --workspace=/tmp/opencode \
+  --logFile=/tmp/opencode/chrome-devtools-agent.log
+```
+
+Run `start` and the first `list_pages` in the background to trigger launch;
+subsequent commands with the same `CHROME_DEVTOOLS_SESSION_ID` talk to that
+daemon directly. The copied profile includes extensions, so keep the Surfingkeys
+guard active unless the profile has no Surfingkeys extension. When finished,
+stop the `chrome-devtools` daemon (`"$CDT" stop`) before running
+`python3 "$AGENT" stop`.
+
+Do not pass `--remote-debugging-port` and connect with `--browserUrl` on this
+profile copy. Use `--autoConnect --userDataDir="$CHROME_PROFILE"` with
+`chrome://inspect/#remote-debugging` and in-desktop approval (via VNC or visual
+`computer-use`) only when Chrome is already running via `agent_desktop.py chrome`
+with state that must not be restarted, or when manual VNC approval is required.

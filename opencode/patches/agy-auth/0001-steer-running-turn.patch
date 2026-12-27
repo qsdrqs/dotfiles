@@ -1,0 +1,151 @@
+Send user messages that arrive with tool results into agy's running turn.
+The plugin otherwise holds them (and injected AGENTS.md text) until the whole
+turn ends. agy accepts a second session/prompt as steering and settles the first.
+
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -20,6 +20,7 @@ var MODELS_STARTUP_WAIT_MS = 1e4;
+ var MODELS_EXEC_TIMEOUT_MS = 3e4;
+ var BRIDGE_CONNECT_TIMEOUT_MS = 1e4;
+ var CANCEL_SETTLE_TIMEOUT_MS = 1e4;
++var STEER_TIMEOUT_MS = 5e3;
+ var MCP_SOFT_TIMEOUT_MS = 17e4;
+ var AGY_TOOL_TIMEOUT_ENV = "OPENCODE_AGY_TOOL_TIMEOUT_MS";
+ var MIN_TOOL_TIMEOUT_MS = 1e3;
+@@ -1875,6 +1876,10 @@ var LiveTurn = class {
+   settled;
+   aborted;
+   done = Promise.resolve();
++  /** The newest agy prompt of this turn; steering adds one while the previous is still open. */
++  prompt = Promise.resolve({});
++  openPrompts = 0;
++  onSettled;
+   detachAbort;
+   interruptWrite;
+   /** True once agy streamed answer text or a tool call (thinking alone does not count). */
+@@ -1900,6 +1905,14 @@ var LiveTurn = class {
+   constructor(idPrefix = "") {
+     this.mapper = new StreamMapper(idPrefix);
+   }
++  /** agy counts usage per prompt: keeps what no step has reported yet when the next prompt takes over. */
++  carryUsage(usage) {
++    for (const key of USAGE_FIELDS) {
++      this.emittedUsage[key] = Math.min(0, this.emittedUsage[key] - (usage?.[key] ?? 0));
++    }
++    this.pendingStepUsed = void 0;
++    this.pendingStepTurnUsage = void 0;
++  }
+   setAbortSignal(signal, onAbort) {
+     this.detachAbort?.();
+     this.detachAbort = void 0;
+@@ -2284,28 +2297,37 @@ var LiveSession = class _LiveSession {
+         this.pending.abandonById(id);
+       }
+     };
+-    turn.done = this.proc.prompt(sessionId, blocks).then(
+-      (result) => {
++    turn.done = new Promise((resolve) => {
++      turn.onSettled = () => {
+         try {
+           cleanupOnSettle();
+         } finally {
+-          turn.settled = { result };
++          unsubscribe();
++          turn.signal.fire();
++          resolve();
+         }
+-      },
+-      (error) => {
+-        try {
+-          cleanupOnSettle();
+-        } finally {
+-          turn.settled = { error };
+-        }
+-      }
+-    );
+-    void turn.done.finally(() => {
+-      unsubscribe();
+-      turn.signal.fire();
++      };
+     });
++    this.sendPrompt(turn, blocks);
+     return turn;
+   }
++  /** Sends a prompt for `turn`, which settles once none of its prompts is open. */
++  sendPrompt(turn, blocks) {
++    const settle = (outcome) => {
++      if (--turn.openPrompts > 0) {
++        if (outcome.result) turn.carryUsage(outcome.result.usage);
++      } else {
++        turn.settled = outcome;
++        turn.onSettled?.();
++      }
++      return outcome;
++    };
++    turn.openPrompts++;
++    turn.prompt = this.proc.prompt(this.agySessionId, blocks).then(
++      (result) => settle({ result }),
++      (error) => settle({ error })
++    );
++  }
+   /** Cancels the open turn (if any) and fails every pending bridge call. */
+   cancelTurn() {
+     const turn = this.turn;
+@@ -3152,8 +3174,9 @@ var AgyAcpLanguageModel = class {
+           parked.busy = true;
+           try {
+             parked.bridge?.setActiveTools(new Set(ctx.tools.map((t) => t.name)));
++            const blocks = await this.steer(o, parked, decision.blocks);
+             this.resolveToolResults(parked, decision);
+-            await this.step(o, parked, decision.blocks, out);
++            await this.step(o, parked, blocks, out);
+           } finally {
+             parked.busy = false;
+           }
+@@ -3234,8 +3257,11 @@ var AgyAcpLanguageModel = class {
+         }
+         if (!live.turn && !await this.ensureModelBounded(live, o.abortSignal, out)) return;
+         const cancelledAbortedTurn = Boolean(previous && abortedContinue);
+-        if (decision.kind === "continue" && !cancelledAbortedTurn) this.resolveToolResults(live, decision);
+-        const stepBlocks = cancelledAbortedTurn && decision.kind === "continue" ? decision.abortedBlocks ?? decision.blocks : decision.blocks;
++        let stepBlocks = cancelledAbortedTurn && decision.kind === "continue" ? decision.abortedBlocks ?? decision.blocks : decision.blocks;
++        if (decision.kind === "continue" && !cancelledAbortedTurn) {
++          if (hasPendingTools) stepBlocks = await this.steer(o, live, stepBlocks);
++          this.resolveToolResults(live, decision);
++        }
+         await this.step(o, live, stepBlocks, out);
+         return;
+       } finally {
+@@ -3375,6 +3401,32 @@ var AgyAcpLanguageModel = class {
+       deps.log("warn", `agy-acp: agy answered the ${ctx.kind ?? "side"} call with thinking only; retrying once`);
+     }
+   }
++  /**
++   * Sends user messages that arrived with tool results into the running turn. Call it before resolving
++   * the results: agy's next model round then sees both. Returns the blocks that must wait for the turn
++   * to end: agy refused them, or they are for another model, which agy only applies to the next turn.
++   */
++  async steer(o, live, blocks) {
++    const turn = live.turn;
++    if (!turn || turn.settled || o.abortSignal?.aborted || cleanBlocks(blocks).length === 0) return blocks;
++    if (live.currentModelId !== this.modelId) return blocks;
++    const deferred = live.takeDeferredBlocks();
++    turn.inputHashes = o.prompt.filter((m) => m.role !== "system").map(hashMessage);
++    turn.setAbortSignal(o.abortSignal, (reason) => this.onAbort(live, turn, reason));
++    const running = turn.prompt;
++    live.sendPrompt(turn, cleanBlocks([...deferred, ...blocks]));
++    const refused = turn.prompt.then((outcome) => outcome.error !== void 0 && turn.openPrompts > 0);
++    const waited = await waitBounded(
++      Promise.race([running.then(() => false), refused]),
++      o.abortSignal,
++      STEER_TIMEOUT_MS
++    );
++    if (waited.kind === "timeout") this.deps.log("warn", "agy-acp: agy did not confirm a mid-turn message in time");
++    if (waited.kind !== "done" || !waited.value) return [];
++    turn.prompt = running;
++    live.deferBlocks(deferred);
++    return blocks;
++  }
+   resolveToolResults(live, decision) {
+     const rank = (id) => {
+       const i = live.callOrder.indexOf(id);

@@ -18,7 +18,7 @@
   },
   "plugins": [
     {
-      "package": "opencode-vim@latest",
+      "package": "./nix-plugins/opencode-vim",
       "options": {
         "vim": {
           "keymaps": {
@@ -50,7 +50,9 @@
           }
         }
       }
-    }
+    },
+    "-opencode.notifications",
+    "./nix-plugins/opencode-scoped-notifications"
   ],
   "attention": {
     "enabled": true,
@@ -59,12 +61,18 @@
     "volume": 0.4
   },
   "diffs": {
-    "wrap": "word"
+    "wrap": "word",
+    "single": false
   },
   "session": {
     "sidebar": "auto",
     "scrollbar": false,
-    "thinking": "show"
+    "thinking": "show",
+    "new_location": "launch",
+    "verbosity": "low"
   },
-  "animations": true
+  "animations": true,
+  "prompt": {
+    "image_preview": true
+  }
 }

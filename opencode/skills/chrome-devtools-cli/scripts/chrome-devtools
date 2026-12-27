@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -e
 
+export CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1
+
 script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 
 if [ "$1" = "disable_surfingkeys" ]; then

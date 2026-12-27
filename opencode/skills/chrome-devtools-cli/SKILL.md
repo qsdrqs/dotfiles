@@ -41,8 +41,17 @@ local connection parameters. Attach when the user's browser is running. If none
 is running, launch a fresh headless browser; use a visible browser when the user
 needs to watch or interact. Read [references/launch.md](references/launch.md) for
 new browsers and [references/profile-copy.md](references/profile-copy.md) when
-an independent browser needs a copy of the user's existing profile. Reuse a
-healthy daemon only when its version and mode match; `start` restarts it.
+an independent browser needs a copy of the user's existing profile, including
+running a headed browser inside the `computer-use` agent desktop via
+`agent_desktop.py exec` (launch mode `--headless=false` over a private pipe).
+Never pass `--remote-debugging-port` with `--browserUrl` on a logged-in profile
+copy. Reuse a healthy daemon only when its version and mode match; `start`
+restarts it.
+
+For automated online courses, watching course videos, or automated task
+completion (such as clicking through lessons, quizzes, check-ins, or routine
+platform tasks), do not use Chrome DevTools in principle; perform them with
+native mouse and keyboard input through `computer-use` instead.
 
 The CLI implicitly starts a default browser when no daemon exists. Establish the
 configured connection before invoking browser tools. If it disappears during a
