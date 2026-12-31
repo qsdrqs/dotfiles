@@ -1,0 +1,217 @@
+Fork the agy session when undo removed messages agy already has. agy cannot drop
+them over ACP, and the plugin otherwise opened a new session with the history as
+text, without thinking or most tool output. The fork branches after the newest
+finished turn that is left. It keeps everything up to there except the prompt
+cache (google-antigravity/antigravity-cli#2498).
+
+OpenCode also undoes a message when it is interrupted before the model answers.
+
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -483,14 +483,13 @@ var AgyAcpProcess = class _AgyAcpProcess {
+   }
+   /**
+    * Forks a persisted agy session into a new session UUID that starts with a copy of its
+-   * structured history. Rejects when agy does not know the source session or returns no id.
++   * structured history, up to the end of the turn that contains `messageId` when given.
++   * Rejects when agy does not know the source session or returns no id.
+    */
+-  async forkSession(sourceSessionId, p) {
+-    const res = await this.rpc(
+-      "session/fork",
+-      { sessionId: sourceSessionId, ...sessionParams(p) },
+-      this.controlTimeoutMs
+-    );
++  async forkSession(sourceSessionId, p, messageId) {
++    const params = { sessionId: sourceSessionId, ...sessionParams(p) };
++    if (messageId) params._meta = { ...params._meta, jetbrains: { air: { fork: { messageId } } } };
++    const res = await this.rpc("session/fork", params, this.controlTimeoutMs);
+     if (typeof res?.sessionId !== "string" || res.sessionId.length === 0) {
+       throw new Error("agy session/fork returned no sessionId");
+     }
+@@ -1875,6 +1874,8 @@ var LiveTurn = class {
+   signal = new Signal();
+   settled;
+   aborted;
++  /** agy's id of the newest message in this turn. */
++  messageId;
+   done = Promise.resolve();
+   /** The newest agy prompt of this turn; steering adds one while the previous is still open. */
+   prompt = Promise.resolve({});
+@@ -2025,7 +2026,7 @@ var LiveSession = class _LiveSession {
+         ...deps.controlTimeoutMs === void 0 ? {} : { controlTimeoutMs: deps.controlTimeoutMs }
+       });
+       live = new _LiveSession(proc, bridge, pending, config, deps.log, deps.onContextLimit, deps.now);
+-      const models = config.resumeId ? await live.resumeOrOpen(config.resumeId) : config.forkFromId ? await live.forkOrOpen(config.forkFromId) : await live.openSession();
++      const models = config.resumeId ? await live.resumeOrOpen(config.resumeId) : config.forkFromId ? await live.forkOrOpen(config.forkFromId, config.forkMessageId) : await live.openSession();
+       deps.onAuthStatus?.(void 0);
+       deps.onModels?.(models);
+       if (config.tools.length > 0 && bridge) {
+@@ -2164,11 +2165,11 @@ var LiveSession = class _LiveSession {
+    * Forks a persisted agy session into a fresh session UUID that inherits its structured history.
+    * Falls back to a new session when agy does not advertise `session/fork` or rejects the fork.
+    */
+-  async forkOrOpen(sourceSessionId) {
++  async forkOrOpen(sourceSessionId, messageId) {
+     await this.closeSession();
+     if (!this.proc.supportsFork) return this.openSession();
+     try {
+-      const res = await this.proc.forkSession(sourceSessionId, this.config.session);
++      const res = await this.proc.forkSession(sourceSessionId, this.config.session, messageId);
+       this.agySessionId = res.sessionId;
+       this.currentModelId = res.currentModelId ?? this.config.session.modelId;
+       this.forked = true;
+@@ -2246,6 +2247,7 @@ var LiveSession = class _LiveSession {
+     const turn = new LiveTurn(idPrefix);
+     this.turn = turn;
+     const unsubscribe = this.proc.onUpdate(sessionId, (u) => {
++      if (typeof u.messageId === "string") turn.messageId = u.messageId;
+       if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
+         const merged = { ...this.toolCalls.get(u.toolCallId), ...definedOnly(u) };
+         this.toolCalls.set(u.toolCallId, merged);
+@@ -2857,15 +2859,39 @@ function canResumeSession(record, prompt, fingerprint) {
+     if (typeof record.deliveredCount !== "number") return false;
+     const startIdx = Math.min(record.deliveredCount, hashes.length);
+     if (msgs.length <= startIdx) return false;
++  } else if (msgs.length === hashes.length) {
++    return false;
+   }
+   return true;
+ }
++/**
++ * The record as it was after the newest finished turn that undo left in `prompt`. agy cannot drop
++ * messages from a session, but it can fork one after that turn.
++ */
++function recordBeforeUndo(record, prompt, fingerprint) {
++  if (!record?.turns || record.fingerprint !== fingerprint) return void 0;
++  const msgs = prompt.filter((m) => m.role !== "system");
++  const changed = msgs.findIndex((m, i) => hashMessage(m) !== record.messageHashes[i]);
++  const kept = changed < 0 ? msgs.length : changed;
++  const index = record.turns.findLastIndex((t) => t.count <= kept && msgs[t.count]?.role === "assistant");
++  if (index < 0) return void 0;
++  const { submittedHashes: _submitted, pendingTurn: _pendingTurn, deliveredCount: _deliveredCount, ...rest } = record;
++  return {
++    ...rest,
++    messageHashes: record.messageHashes.slice(0, record.turns[index].count),
++    interrupted: false,
++    turns: record.turns.slice(0, index + 1)
++  };
++}
+ function decideSync(record, prompt, fingerprint, maxBytes = MAX_PROMPT_BYTES, options) {
+   const msgs = prompt.filter((m) => m.role !== "system");
+   if (!record) return { kind: "fresh", blocks: historyBlocks(msgs, maxBytes) };
+   const hashes = record.messageHashes;
+   const isPrefix = hashes.length <= msgs.length && hashes.every((h, i) => hashMessage(msgs[i]) === h);
+-  if (record.fingerprint !== fingerprint || !isPrefix) {
++  const submitted = options?.submittedHashes ?? (record.interrupted ? record.submittedHashes : void 0);
++  const submittedKept = !submitted || submitted.length <= msgs.length && submitted.every((h, i) => hashMessage(msgs[i]) === h);
++  const replyRemoved = !submitted && !record.interrupted && !record.pendingTurn && msgs.length === hashes.length;
++  if (record.fingerprint !== fingerprint || !isPrefix || !submittedKept || replyRemoved) {
+     return { kind: "changed", blocks: historyBlocks(msgs, maxBytes) };
+   }
+   if (options?.recoverPendingTurn && record.pendingTurn) {
+@@ -3186,7 +3212,9 @@ var AgyAcpLanguageModel = class {
+       let created = false;
+       const record = await deps.store.get(key);
+       const resumeId = canResumeSession(record, o.prompt, fingerprint) ? record.agySessionId : void 0;
+-      let forkParent;
++      const undone = recordBeforeUndo(record, o.prompt, fingerprint);
++      const undoneAt = undone?.turns.at(-1)?.messageId;
++      let forkParent = undone;
+       if (!record && ctx.forkSourceKey && !deps.pool.get(ctx.forkSourceKey)?.turn) {
+         const candidate = await deps.store.get(ctx.forkSourceKey);
+         if (candidate && candidate.fingerprint === fingerprint && decideForkDelta(candidate, o.prompt) !== void 0) {
+@@ -3202,7 +3230,7 @@ var AgyAcpLanguageModel = class {
+             tools: ctx.tools,
+             session: this.sessionParams(ctx, ctx.tools, cwd),
+             auth,
+-            ...resumeId ? { resumeId } : forkParent ? { forkFromId: forkParent.agySessionId } : {}
++            ...resumeId ? { resumeId } : forkParent ? { forkFromId: forkParent.agySessionId, forkMessageId: undoneAt } : {}
+           });
+           if (s.resumed && record) {
+             s.record = record;
+@@ -3226,8 +3254,9 @@ var AgyAcpLanguageModel = class {
+         if (!created) live.bridge?.setActiveTools(new Set(ctx.tools.map((t) => t.name)));
+         const forkedParent = created && live.forked ? forkParent : void 0;
+         const syncRecord = forkedParent ? forkedParent : live.needsFreshSync ? void 0 : record;
+-        const decision = decideSync(syncRecord, o.prompt, fingerprint, void 0, {
+-          recoverPendingTurn: live.needsPendingTurnRecovery
++        let decision = decideSync(syncRecord, o.prompt, fingerprint, void 0, {
++          recoverPendingTurn: live.needsPendingTurnRecovery,
++          submittedHashes: live.turn?.inputHashes
+         });
+         if (decision.kind === "fresh" || decision.kind === "changed") live.takeDeferredBlocks();
+         const previous = live.turn;
+@@ -3253,7 +3282,12 @@ var AgyAcpLanguageModel = class {
+         }
+         if (!created && !live.needsFreshSync && (decision.kind === "fresh" || decision.kind === "changed")) {
+           live.config.session.modelId = this.modelId;
+-          await live.openSession();
++          if (undone) await live.forkOrOpen(undone.agySessionId, undoneAt);
++          else await live.openSession();
++          if (undone && live.forked) {
++            live.record = { ...undone, agySessionId: live.agySessionId };
++            decision = decideSync(undone, o.prompt, fingerprint);
++          }
+         }
+         if (!live.turn && !await this.ensureModelBounded(live, o.abortSignal, out)) return;
+         const cancelledAbortedTurn = Boolean(previous && abortedContinue);
+@@ -3471,7 +3505,7 @@ var AgyAcpLanguageModel = class {
+         out.error(new AgyAcpError("empty_reply", EMPTY_REPLY_TEXT));
+         return;
+       }
+-      await this.writeRecord(live, o);
++      await this.writeRecord(live, o, false, void 0, resumedTurn?.messageId);
+       out.emit({
+         type: "finish",
+         finishReason: last ? mapStopReason(last.stopReason) : STOP,
+@@ -3517,7 +3551,7 @@ var AgyAcpLanguageModel = class {
+       out.error(new AgyAcpError("empty_reply", EMPTY_REPLY_TEXT));
+       return;
+     }
+-    await this.writeRecord(live, o);
++    await this.writeRecord(live, o, false, void 0, turn.messageId);
+     out.emit({
+       type: "finish",
+       finishReason: mapStopReason(driven.result.stopReason),
+@@ -3613,12 +3647,13 @@ var AgyAcpLanguageModel = class {
+     turn.interruptWrite = this.markInterrupted(live, turn.inputHashes);
+     turn.signal.fire();
+   }
+-  async writeRecord(live, o, pendingTurn = false, deferredFromIndex) {
++  async writeRecord(live, o, pendingTurn = false, deferredFromIndex, endMessageId) {
+     live.needsPendingTurnRecovery = false;
+     live.needsFreshSync = false;
+     const key = live.config.key;
+     if (key === void 0) return;
+     const hashes = o.prompt.filter((m) => m.role !== "system").map(hashMessage);
++    const turns = live.record?.turns ?? [];
+     live.record = {
+       agySessionId: live.agySessionId,
+       fingerprint: live.config.fingerprint,
+@@ -3629,6 +3664,7 @@ var AgyAcpLanguageModel = class {
+         pendingTurn: true,
+         deliveredCount: deferredFromIndex !== void 0 ? Math.min(deferredFromIndex, hashes.length) : hashes.length
+       } : {},
++      turns: endMessageId ? [...turns, { count: hashes.length, messageId: endMessageId }] : turns,
+       updatedAt: Date.now()
+     };
+     await this.save(key, live.record);
+@@ -4019,6 +4055,9 @@ function parseSessionRecord(raw) {
+   if (parsed.deliveredCount !== void 0 && (typeof parsed.deliveredCount !== "number" || !Number.isInteger(parsed.deliveredCount) || parsed.deliveredCount < 0)) {
+     return void 0;
+   }
++  if (parsed.turns !== void 0 && !(Array.isArray(parsed.turns) && parsed.turns.every((t) => isRecordObject(t) && Number.isInteger(t.count) && typeof t.messageId === "string"))) {
++    return void 0;
++  }
+   return {
+     agySessionId: parsed.agySessionId,
+     fingerprint: parsed.fingerprint,
+@@ -4028,6 +4067,7 @@ function parseSessionRecord(raw) {
+     ...parsed.submittedHashes === void 0 ? {} : { submittedHashes: [...parsed.submittedHashes] },
+     ...parsed.pendingTurn === void 0 ? {} : { pendingTurn: parsed.pendingTurn },
+     ...parsed.deliveredCount === void 0 ? {} : { deliveredCount: parsed.deliveredCount },
++    ...parsed.turns === void 0 ? {} : { turns: parsed.turns.map((t) => ({ count: t.count, messageId: t.messageId })) },
+     updatedAt: parsed.updatedAt
+   };
+ }

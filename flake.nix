@@ -306,7 +306,7 @@
       };
       # Build/deploy the RPi system from a x86_64 machine:
       # - keep the system as native aarch64 (so binary caches and/or QEMU/binfmt can do most of the work)
-      # - cross-compile only the kernel + yazi for speed (override as needed)
+      # - cross-compile only the kernel + yazi + OpenCode for speed (override as needed)
       rpiCrossConfig = rpiConfig // {
         modules = rpiConfig.modules ++ [
           ./nixos/rpi-cross-compile.nix

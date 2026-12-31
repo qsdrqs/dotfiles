@@ -160,7 +160,7 @@ statix check nixos/
 
 ### OpenCode (`opencode/`)
 
-`opencode/flake.nix` pins the CLI and each external plugin separately. `opencode/plugins.nix` builds those inputs, and the `plugins` output copies them into one aggregate directory. `opencode/web.nix` compiles the web UI from the CLI source using the target system's packages. The repository is the source of truth: never patch files in `/nix/store` or the generated `~/.config/opencode/nix-plugins/` directory.
+`opencode/flake.nix` pins the CLI and each external plugin separately. `opencode/plugins.nix` builds those inputs, and the `plugins` output copies them into one aggregate directory. `opencode/web.nix` compiles the web UI from the CLI source using the build system's packages. `legacyPackages.<build system>.<system>` holds the same outputs built on another system; `rpi-cross` uses it to avoid emulating the web UI and CLI builds. The repository is the source of truth: never patch files in `/nix/store` or the generated `~/.config/opencode/nix-plugins/` directory.
 
 #### Installing plugins
 
@@ -195,12 +195,13 @@ The `bundle` output pairs the CLI with the plugin aggregate. On NixOS and standa
 3. Export only the new diff as an ordered `NNNN-short-description.patch`, including any added or deleted files. Use `a/...` and `b/...` paths relative to the corresponding source root, with no temporary-directory or Nix-store paths. A temporary Git repository with the already-patched source as its baseline is a convenient way to generate an incremental diff.
 4. Put CLI patches in `opencode/patches/opencode/`. Put plugin patches in `opencode/patches/<plugin>/`, where `<plugin>` is the input name without the leading `opencode-`, such as `claude-auth`. Put web UI patches in `opencode/patches/web/`, with the same repository-root paths as CLI patches. The build discovers `*.patch` files automatically and applies them in filename order.
 5. Build the affected host or plugin and run relevant existing upstream tests. For behavioral changes, compare pristine and patched builds with local fixtures or mocks. Confirm that each new patch appears in the final Git diff and is not ignored.
-6. Build the affected output for both supported Linux architectures before deployment. Replace `<output>` with `opencode`, `plugins`, or an individual plugin output name:
+6. Build the affected output for each architecture you deploy to. Replace `<output>` with `opencode`, `plugins`, or an individual plugin output name:
 
    ```bash
-   nix build --no-link \
-     'path:.#.inputs_.opencode.packages.x86_64-linux.<output>' \
-     'path:.#.inputs_.opencode.packages.aarch64-linux.<output>'
+   # This machine
+   nix build --no-link "path:.#.inputs_.opencode.packages.$(nix config show system).<output>"
+   # The Raspberry Pi, from an x86_64 machine
+   nix build --no-link 'path:.#.inputs_.opencode.legacyPackages.x86_64-linux.aarch64-linux.<output>'
    ```
 
    Build the `plugins` aggregate as well when changing plugin packaging or the aggregate itself.
@@ -209,7 +210,7 @@ If a source-only patch fails, fix the patch or its ordering rather than weakenin
 
 #### Updating and activating
 
-Run `./update_opencode.py` for version updates. It selects stable `vX.Y.Z` Git tags and npm `latest` releases, refreshes locks and supported dependency hashes, and builds both Linux architectures with the local patches in a temporary copy before writing changes back. Plugin inputs added directly to `opencode/flake.nix` are picked up and checked in the same run, and config references without a matching input fail explicitly. If a patch no longer applies to a new upstream version, rebase the patch onto that exact version and rerun the update; do not simply drop the patch. Review all pin, lock, hash, and patch changes before activation.
+Run `./update_opencode.py` for version updates. It selects stable `vX.Y.Z` Git tags and npm `latest` releases, refreshes locks and the supported dependency hashes of both Linux architectures, and builds this machine's architecture with the local patches in a temporary copy before writing changes back. Plugin inputs added directly to `opencode/flake.nix` are picked up and checked in the same run, and config references without a matching input fail explicitly. If a patch no longer applies to a new upstream version, rebase the patch onto that exact version and rerun the update; do not simply drop the patch. Review all pin, lock, hash, and patch changes before activation.
 
 Activate Home Manager once to initialize the profile and links. Use `./switch_opencode.sh` to activate the current checkout's bundle for this machine, or `./switch_opencode.sh --rollback` to select the previous generation. Both leave the lock files unchanged. Home Manager and `snr-switch` use the active generation's `~/.local/libexec/opencode-profile` helper. It selects the pinned bundle only when the profile differs.
 

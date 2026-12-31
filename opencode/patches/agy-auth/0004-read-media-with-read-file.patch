@@ -47,8 +47,8 @@ every other file type, so OpenCode permission rules still cover those reads.
 @@ -1,5 +1,5 @@
  {
    "name": "opencode-bridge",
--  "version": "1.2.0",
-+  "version": "1.3.0",
+-  "version": "1.2.1",
++  "version": "1.3.1",
    "description": "Bridges OpenCode tools into agy over MCP for the google-agy-acp provider"
  }
 --- a/dist/index.js
@@ -65,8 +65,8 @@ every other file type, so OpenCode permission rules still cover those reads.
  }
  
  // src/acp/agy-plugin.ts
--var AGY_PLUGIN_VERSION = "1.2.0";
-+var AGY_PLUGIN_VERSION = "1.3.0";
+-var AGY_PLUGIN_VERSION = "1.2.1";
++var AGY_PLUGIN_VERSION = "1.3.1";
  var AGY_PLUGIN_NOTICE = `google-agy-acp installed the agy plugin "opencode-bridge" into agy's global plugins (~/.gemini/config/plugins/) so agy can call OpenCode tools. Remove it with: agy plugin uninstall opencode-bridge`;
  function bridgeLaunchEnv(versions = process.versions) {
    return versions.bun ? { BUN_BE_BUN: "1" } : void 0;

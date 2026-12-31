@@ -2,8 +2,9 @@
 """Run ./update_opencode.py to update OpenCode and its npm plugins.
 
 New plugin inputs in opencode/flake.nix are resolved before updates.
-Use --check to verify candidate updates without writing them back.
-Both Linux architectures must build before the new pins are written.
+Use --check to list available updates without building or writing them.
+This machine's architecture must build before the new pins are written.
+The other one only gets its dependency hash updated.
 """
 
 import argparse
@@ -23,7 +24,7 @@ FILES = (
     "opencode/flake.lock",
     "opencode/plugins.nix",
 )
-PACKAGES = "path:.#.inputs_.opencode.packages"
+PACKAGES = "path:.#.inputs_.opencode.legacyPackages"
 BUILD = ["nix", "build", "--no-link", "--no-update-lock-file"]
 PLUGIN_CONFIGS = ("opencode/opencode.jsonc", "opencode/cli.json")
 PLUGIN_REF = re.compile(r"^\./nix-plugins/([A-Za-z0-9._-]+)(?:/|$)")
@@ -262,15 +263,15 @@ def update_lock(root, name, dependencies):
 
 
 def build(root):
+    local = subprocess.check_output(["nix", "config", "show", "system"], text=True).strip()
     systems = subprocess.check_output(
         ["nix", "eval", "--no-update-lock-file", "--json", PACKAGES, "--apply", "builtins.attrNames"],
         cwd=root,
     )
-    targets = []
     for system in json.loads(systems):
-        update_hash(root, f"{system}.opencode.node_modules", "flake.nix", system)
-        update_hash(root, f"{system}.opencode-claude-auth.pnpmDeps", "plugins.nix", "hash")
-        targets.extend([f"{PACKAGES}.{system}.opencode", f"{PACKAGES}.{system}.plugins"])
+        update_hash(root, f"{local}.{system}.opencode.node_modules", "flake.nix", system)
+    update_hash(root, f"{local}.{local}.opencode-claude-auth.pnpmDeps", "plugins.nix", "hash")
+    targets = [f"{PACKAGES}.{local}.{local}.{name}" for name in ("opencode", "plugins")]
     subprocess.run([*BUILD, *targets], cwd=root, check=True)
 
 
@@ -288,7 +289,8 @@ def main():
             shutil.copyfile(ROOT / name, root / name)
         shutil.copytree(ROOT / "opencode", root / "opencode", symlinks=True)
         update_inputs(root)
-        build(root)
+        if not args.check:
+            build(root)
         locks = [path.relative_to(root) for path in (root / "opencode/locks").glob("*.json")]
         changed = [
             name

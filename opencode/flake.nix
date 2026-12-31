@@ -22,7 +22,7 @@
       flake = false;
     };
     opencode-agy-auth = {
-      url = "https://registry.npmjs.org/@anthonyhaussman/opencode-agy-auth/-/opencode-agy-auth-1.6.4.tgz";
+      url = "https://registry.npmjs.org/@anthonyhaussman/opencode-agy-auth/-/opencode-agy-auth-1.6.5.tgz";
       flake = false;
     };
     opencode-vim = {
@@ -85,19 +85,26 @@
                 node ${./extract-web-ui.mjs} ${web-release}/bin/opencode "$out"
               '';
         };
-    in
-    {
-      inherit (upstream) devShells;
 
-      packages = builtins.mapAttrs (
-        system: hash:
+      # Packages for `system`, with the web UI and the CLI built on `buildSystem`, which is
+      # much faster than emulating `system`. Plugins and runtime dependencies stay native.
+      packagesFor =
+        buildSystem: system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          webUi = webUiFor system;
+          buildPkgs = import nixpkgs {
+            localSystem = buildSystem;
+            crossSystem = system;
+            overlays = [ upstream.overlays.default ];
+          };
+          webUi = webUiFor buildSystem;
           pluginPackages = import ./plugins.nix { inherit pkgs sources patchesFor; };
-          cli = upstream.packages.${system}.opencode;
-          nodeModules = cli.node_modules.override { inherit hash; };
-          opencode = (cli.override { node_modules = nodeModules; }).overrideAttrs (old: {
+          cli = buildPkgs.opencode.override {
+            inherit (pkgs) ripgrep stdenv wayland;
+            inherit (nixpkgs.legacyPackages.${buildSystem}) models-dev;
+          };
+          nodeModules = cli.node_modules.override { hash = nodeModulesHashes.${system}; };
+          patchedCli = (cli.override { node_modules = nodeModules; }).overrideAttrs (old: {
             inherit version;
             __intentionallyOverridingVersion = true;
             patches = (old.patches or [ ]) ++ patchesFor "opencode";
@@ -109,6 +116,21 @@
                 "upstream no longer passes --skip-web-ui; check whether web.nix is still needed";
               lib.replaceStrings [ " --skip-web-ui" ] [ "" ] old.buildPhase;
           });
+          crossCli = patchedCli.overrideAttrs (old: {
+            env = old.env // {
+              OPENCODE_TARGET = with pkgs.stdenv.hostPlatform.node; "${platform}-${arch}";
+            };
+            # Bun embeds the CLI in this executable, which it would otherwise download.
+            postPatch = old.postPatch + ''
+              substituteInPlace packages/cli/script/build.ts \
+                --replace-fail 'await compileExecutable(item)' '"${lib.getExe pkgs.bun}"'
+            '';
+            # Upstream generates the completions by running the CLI, which a cross build cannot do.
+            postInstall = ''
+              cp -R ${(packagesFor buildSystem buildSystem).opencode}/share "$out/share"
+            '';
+          });
+          opencode = if buildSystem == system then patchedCli else crossCli;
           # OpenCode's directory watcher rejects symlinks at the plugin root.
           plugins = pkgs.runCommand "opencode-plugins" { } ''
             mkdir "$out"
@@ -125,7 +147,16 @@
             bin = "${opencode}/bin";
             inherit plugins;
           };
-        }
+        };
+    in
+    {
+      inherit (upstream) devShells;
+
+      packages = builtins.mapAttrs (system: _: packagesFor system system) nodeModulesHashes;
+
+      # legacyPackages.<build system>.<system> holds the same packages, built on another system.
+      legacyPackages = builtins.mapAttrs (
+        buildSystem: _: builtins.mapAttrs (system: _: packagesFor buildSystem system) nodeModulesHashes
       ) nodeModulesHashes;
     };
 }

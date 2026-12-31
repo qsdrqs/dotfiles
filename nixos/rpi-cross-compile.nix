@@ -25,4 +25,7 @@ in
         linuxPackages_rpi5 = pkgs-cross-aarch64.linuxPackages_rpi5;
       })
   ];
+
+  home-manager.users.qsdrqs._module.args.opencodeBundle =
+    inputs.opencode.legacyPackages.x86_64-linux.aarch64-linux.bundle;
 }

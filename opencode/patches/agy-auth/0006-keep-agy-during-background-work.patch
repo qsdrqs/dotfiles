@@ -1,0 +1,37 @@
+Keep agy running while OpenCode runs background work for the session. The plugin
+stopped it after 5 idle minutes, and agy adds a notice on every session/resume
+that all subagents and background tasks were stopped. The model then took running
+OpenCode subagents for dead (google-antigravity/antigravity-cli#2018).
+
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -360,6 +360,8 @@ var AgyAcpProcess = class _AgyAcpProcess {
+   updateHandlers = /* @__PURE__ */ new Map();
+   permissionHandler;
+   idleTimer;
++  /** True while OpenCode runs background work for this session. */
++  background = false;
+   inflightPrompts = 0;
+   hasExited = false;
+   disposePromise;
+@@ -454,7 +456,7 @@ var AgyAcpProcess = class _AgyAcpProcess {
+     if (this.idleTimer) clearTimeout(this.idleTimer);
+     if (this.hasExited || this.disposePromise) return;
+     this.idleTimer = setTimeout(() => {
+-      if (this.inflightPrompts > 0) {
++      if (this.inflightPrompts > 0 || this.background) {
+         this.touch();
+         return;
+       }
+@@ -4645,8 +4647,10 @@ async function registerAgyAcpProvider(ctx, overrides = {}) {
+       track(
+         await ctx.session.hook("experimental.idle", async (ev) => {
+           if (!ev || disposed || typeof ev.sessionID !== "string" || ev.sessionID.length === 0) return;
+-          if ((ev.background?.length ?? 0) > 0) return;
+           const live = deps.pool.get(ev.sessionID);
++          const background = (ev.background?.length ?? 0) > 0;
++          if (live) live.proc.background = background;
++          if (background) return;
+           if (!live || live.busy || live.turn) return;
+           if (typeof ctx.session?.get !== "function") return;
+           let parentID;

@@ -116,19 +116,18 @@ turn ends. agy accepts a second session/prompt as steering and settles the first
          await this.step(o, live, stepBlocks, out);
          return;
        } finally {
-@@ -3375,6 +3401,32 @@ var AgyAcpLanguageModel = class {
+@@ -3375,6 +3401,31 @@ var AgyAcpLanguageModel = class {
        deps.log("warn", `agy-acp: agy answered the ${ctx.kind ?? "side"} call with thinking only; retrying once`);
      }
    }
 +  /**
 +   * Sends user messages that arrived with tool results into the running turn. Call it before resolving
-+   * the results: agy's next model round then sees both. Returns the blocks that must wait for the turn
-+   * to end: agy refused them, or they are for another model, which agy only applies to the next turn.
++   * the results: agy's next model round then sees both. agy finishes a running turn on its model, so a
++   * model change applies from the next turn. Returns the blocks agy refused, which wait for the turn to end.
 +   */
 +  async steer(o, live, blocks) {
 +    const turn = live.turn;
 +    if (!turn || turn.settled || o.abortSignal?.aborted || cleanBlocks(blocks).length === 0) return blocks;
-+    if (live.currentModelId !== this.modelId) return blocks;
 +    const deferred = live.takeDeferredBlocks();
 +    turn.inputHashes = o.prompt.filter((m) => m.role !== "system").map(hashMessage);
 +    turn.setAbortSignal(o.abortSignal, (reason) => this.onAbort(live, turn, reason));

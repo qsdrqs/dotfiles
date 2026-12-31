@@ -3,6 +3,7 @@
   pkgs,
   inputs,
   lib,
+  opencodeBundle,
   ...
 }:
 let
@@ -16,7 +17,7 @@ let
     ];
     runtimeEnv = {
       OPENCODE_PROFILE = opencodeProfile;
-      OPENCODE_BUNDLE = "${inputs.opencode.packages.${pkgs.stdenv.hostPlatform.system}.bundle}";
+      OPENCODE_BUNDLE = "${opencodeBundle}";
     };
     text = builtins.readFile ./scripts/opencode-profile.sh;
   };
@@ -47,6 +48,9 @@ in
   imports = [
     ./dotfiles.nix
   ];
+  _module.args.opencodeBundle =
+    lib.mkDefault
+      inputs.opencode.packages.${pkgs.stdenv.hostPlatform.system}.bundle;
   # Home Manager needs a bit of information about you and the
   # paths it should manage.
   home.username = lib.mkDefault "qsdrqs";

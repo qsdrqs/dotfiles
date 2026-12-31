@@ -1,0 +1,18 @@
+Leave OpenCode's "# Your Model" section out of the agy system prompt. A model
+change altered it, so the next turn opened a new agy session and replayed the
+history as text. agy tells the model about model changes itself.
+
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1040,9 +1040,11 @@
+   });
+ }
+ var DUPLICATE_INSTRUCTION_KEYS = /* @__PURE__ */ new Set(["core/date", "core/environment"]);
++var MODEL_IDENTITY = "# Your Model\n";
+ function stripDuplicateSystemInstructions(system) {
+   const out = [];
+   for (const part of system) {
++    if (part?.text?.startsWith(MODEL_IDENTITY)) continue;
+     if (!part || !isRecord(part.metadata)) {
+       out.push(part);
+       continue;
