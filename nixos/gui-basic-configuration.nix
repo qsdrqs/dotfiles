@@ -103,36 +103,6 @@ in
     '';
   };
 
-  # begin howdy
-  # disable howdy
-  services.howdy = {
-    enable = false;
-    control = "sufficient"; # was told to be insecure
-    settings = {
-      core.no_confirmation = true;
-      video.dark_threshold = 90;
-      rubberstamps.enabled = false;
-      rubberstamps.stamp_rules = "hotkey 5s failsafe";
-    };
-  };
-  services.linux-enable-ir-emitter = {
-    enable = false;
-  };
-
-  # Enable polkit-1 integration for howdy
-  security.pam.services.polkit-1.howdy.enable = false;
-
-  systemd.services.linux-enable-ir-emitter.preStart = lib.mkIf config.services.linux-enable-ir-emitter.enable (
-    let
-      video-device = "/dev/${config.services.linux-enable-ir-emitter.device}";
-      wait-script = ./scripts/wait-for-ir-emitter-devices.sh;
-    in
-    ''
-      ${wait-script} ${video-device}
-    ''
-  );
-  # end howdy
-
   # begin udev rules
   services.udev.extraRules = ''
     # Unblock Bluetooth when its rfkill device is registered.
