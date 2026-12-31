@@ -4,12 +4,12 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     upstream = {
-      url = "github:anomalyco/opencode/v2.6.7";
+      url = "github:anomalyco/opencode/v2.7.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Supplies the web UI modules that web.nix does not compile.
     web-release = {
-      url = "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz";
+      url = "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.7.0.tgz";
       flake = false;
     };
 
@@ -22,7 +22,7 @@
       flake = false;
     };
     opencode-agy-auth = {
-      url = "https://registry.npmjs.org/@anthonyhaussman/opencode-agy-auth/-/opencode-agy-auth-1.6.5.tgz";
+      url = "https://registry.npmjs.org/@anthonyhaussman/opencode-agy-auth/-/opencode-agy-auth-1.6.6.tgz";
       flake = false;
     };
     opencode-vim = {
@@ -62,10 +62,10 @@
           builtins.filter (lib.hasSuffix ".patch") (lib.filesystem.listFilesRecursive dir)
         );
 
-      # Both Linux builds differ from the hashes in upstream nix/hashes.json.
+      # update_opencode.py checks these hashes with the pinned nixpkgs.
       nodeModulesHashes = {
-        x86_64-linux = "sha256-sEpEq1jjM71fbwWG5+zAj7if8V97k7hrPAZiTOAGBcA=";
-        aarch64-linux = "sha256-g2bsH3xaUUNgqKTRsEZBaoGyFwaI4y/VxrCE25p6YQU=";
+        x86_64-linux = "sha256-9CszY6RA5YdjsyziL94ul8xabGUEaS/1MNjHub4s2pQ=";
+        aarch64-linux = "sha256-WE8i2jAzrxCNHu8N1D+4Togf8NhX+fMPG+Zs+N36yQU=";
       };
 
       webUiFor =
@@ -101,7 +101,6 @@
           pluginPackages = import ./plugins.nix { inherit pkgs sources patchesFor; };
           cli = buildPkgs.opencode.override {
             inherit (pkgs) ripgrep stdenv wayland;
-            inherit (nixpkgs.legacyPackages.${buildSystem}) models-dev;
           };
           nodeModules = cli.node_modules.override { hash = nodeModulesHashes.${system}; };
           patchedCli = (cli.override { node_modules = nodeModules; }).overrideAttrs (old: {

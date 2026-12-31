@@ -65,7 +65,7 @@
      /// Built-in recovery button (`crate::crash_notice`).
      #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
      Native(NativeButton),
-@@ -149,11 +147,6 @@
+@@ -151,11 +149,6 @@
                  label: opencode_i18n::t!("session.rewind.toast.undo").to_owned(),
                  dedup: "undo".to_owned(),
              },
@@ -77,7 +77,7 @@
              DesktopToastAction::Native(_) | DesktopToastAction::Plugin(_) | DesktopToastAction::Updater(_) => {
                  ActionMeta { key: "toast-action", label: String::new(), dedup: String::new() }
              }
-@@ -172,11 +165,6 @@
+@@ -179,11 +172,6 @@
          }
      }
  
@@ -89,7 +89,7 @@
      fn on_custom_action(&mut self, id: u64, action: DesktopToastAction, tx: &mut Tx) {
          match action {
              DesktopToastAction::Undo => {
-@@ -188,10 +176,6 @@
+@@ -195,10 +183,6 @@
                  dismiss_id(self, id);
                  self.undo_rewind(undo, tx);
              }
@@ -99,8 +99,8 @@
 -            }
              DesktopToastAction::Native(button) => match button {
                  NativeButton::OpenSkippedSession => crate::crash_notice::open_anyway(self, id, tx),
-                 NativeButton::ExportLogs => self.export_logs(),
-@@ -228,10 +212,6 @@
+                 NativeButton::OpenAppearanceSettings => {
+@@ -243,10 +227,6 @@
          }
      }
  
@@ -111,7 +111,7 @@
      fn on_closed(&mut self, id: u64) {
          crate::undo::toast_closed(self, id);
          crate::crash_notice::toast_closed(self, id);
-@@ -333,16 +313,6 @@
+@@ -367,16 +347,6 @@
      show(s, e, Some(crate::undo::SECS))
  }
  
@@ -130,7 +130,7 @@
  pub fn failed_wire(s: &mut App, what: &str, wire: &opencode_kit::wire_error::WireError) {
 --- a/packages/desktop/apps/desktop/src/shell/perf/breakdown/caches.rs
 +++ b/packages/desktop/apps/desktop/src/shell/perf/breakdown/caches.rs
-@@ -524,7 +524,7 @@
+@@ -525,7 +525,7 @@
  }
  
  /// Estimates heap bytes owned by shortcut overrides (`keymap::overrides`), popup menu state
@@ -139,7 +139,7 @@
  /// and deep-link delivery/lookup queues (`app.services.deep_links`, `deep_links::LOOKUPS`).
  pub(super) fn keymap_and_popups_bytes(app: &App) -> usize {
      let slots = &app.kernel.slots;
-@@ -532,7 +532,6 @@
+@@ -533,7 +533,6 @@
          .saturating_add(size_of::<crate::popup::Popup>())
          .saturating_add(rune::Tracked::untracked(&app.popup).estimated_bytes())
          .saturating_add(crate::menubar::estimated_bytes())
@@ -149,7 +149,7 @@
              slots
 --- a/packages/desktop/apps/desktop/src/shell/view/mod.rs
 +++ b/packages/desktop/apps/desktop/src/shell/view/mod.rs
-@@ -337,8 +337,6 @@
+@@ -339,8 +339,6 @@
                      }
                  }
              }
@@ -168,16 +168,18 @@
 +pub mod web_splits;
 --- a/packages/desktop/apps/desktop/src/workspace/lifecycle/tips.rs
 +++ /dev/null
-@@ -1,140 +0,0 @@
+@@ -1,147 +0,0 @@
 -//! Desktop host adapter for `opencode-feature-tips` (`features/tips`).
 -
--// `deny` instead of `forbid`: `disclosure_split`, `media_split`, `table_split`, and
+-// `deny` instead of `forbid`: `disclosure_split`, `html_split`, `media_split`, `table_split`, and
 -// `tool_details_split` expand `#[rune::split]` with `#[allow(unsafe_code)]` under
 -// `all(target_arch = "wasm32", rune_wasm_split)`.
 -#![deny(unsafe_code)]
 -
 -#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 -mod disclosure_split;
+-#[cfg(target_arch = "wasm32")]
+-mod html_split;
 -#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 -mod media_split;
 -#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
@@ -269,15 +271,20 @@
 -
 -    fn register(&self, builder: &mut KernelBuilder<App>) {
 -        builder.register_slot(&TIPS);
+-        #[cfg(all(target_arch = "wasm32", not(rune_wasm_split)))]
+-        builder.add_setup("workspace_html.eager", |_, _| html_split::install_eager());
 -        #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 -        {
 -            table_split::register(builder);
 -            builder.add_setup("attachment_media.waker", media_split::setup_waker);
+-            builder.add_close("attachment_media.close", media_split::on_close);
 -            builder.add_setup("disclosure_motion.waker", disclosure_split::setup_waker);
 -            builder.add_close("disclosure_motion.close", disclosure_split::on_close);
 -            builder.add_setup("popup_menus.waker", crate::popup::split::setup_waker);
 -            builder.add_setup("tool_details.waker", tool_details_split::setup_waker);
 -            builder.add_close("tool_details.close", tool_details_split::on_close);
+-            builder.add_setup("workspace_html.waker", html_split::setup_waker);
+-            builder.add_close("workspace_html.close", html_split::on_close);
 -        }
 -        // Known: reads `reconnect::down` via `is_connected()`.
 -        builder
@@ -311,8 +318,8 @@
 -]);
 --- /dev/null
 +++ b/packages/desktop/apps/desktop/src/workspace/lifecycle/web_splits.rs
-@@ -0,0 +1,41 @@
-+//! Registers the lazy WebAssembly split chunks for tables, media, disclosures, menus, and tool details.
+@@ -0,0 +1,51 @@
++//! Registers WebAssembly chunks for tables, media, HTML, disclosures, menus, and tool details.
 +
 +// `deny` instead of `forbid`: the modules below expand `#[rune::split]` with
 +// `#[allow(unsafe_code)]` under `all(target_arch = "wasm32", rune_wasm_split)`.
@@ -320,6 +327,8 @@
 +
 +#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 +mod disclosure_split;
++#[cfg(target_arch = "wasm32")]
++mod html_split;
 +#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
 +mod media_split;
 +#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
@@ -342,15 +351,23 @@
 +    fn register(&self, builder: &mut KernelBuilder<App>) {
 +        table_split::register(builder);
 +        builder.add_setup("attachment_media.waker", media_split::setup_waker);
++        builder.add_close("attachment_media.close", media_split::on_close);
 +        builder.add_setup("disclosure_motion.waker", disclosure_split::setup_waker);
 +        builder.add_close("disclosure_motion.close", disclosure_split::on_close);
 +        builder.add_setup("popup_menus.waker", crate::popup::split::setup_waker);
 +        builder.add_setup("tool_details.waker", tool_details_split::setup_waker);
 +        builder.add_close("tool_details.close", tool_details_split::on_close);
++        builder.add_setup("workspace_html.waker", html_split::setup_waker);
++        builder.add_close("workspace_html.close", html_split::on_close);
 +        builder.schedule(crate::tick::stage::REACT_STATUS, "table_split.poll", |s, _, tx| table_split::poll(s, tx));
 +    }
 +
-+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
++    #[cfg(all(target_arch = "wasm32", not(rune_wasm_split)))]
++    fn register(&self, builder: &mut KernelBuilder<App>) {
++        builder.add_setup("workspace_html.eager", |_, _| html_split::install_eager());
++    }
++
++    #[cfg(not(target_arch = "wasm32"))]
 +    fn register(&self, _: &mut KernelBuilder<App>) {}
 +}
 --- a/packages/desktop/Cargo.toml
