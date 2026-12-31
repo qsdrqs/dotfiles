@@ -24,6 +24,16 @@ api.map('K', 'u');
 api.unmap('ZZ');  // 默认：退出浏览器（关闭所有标签）
 api.unmap('x');   // 默认：关闭当前标签
 api.unmap('<Space>'); // Disable Space-prefixed mappings in Normal mode.
+api.unmap(';s'); // Disable toggling Surfingkeys PDF viewer.
+
+// Keep Surfingkeys PDF viewer disabled (Chrome 151+ uses chrome.mimeHandler).
+if (window === window.top) {
+  api.RUNTIME('getPdfViewer', null, (resp) => {
+    if (resp && resp.enabled) {
+      api.RUNTIME('setPdfViewer', { enabled: false }, () => {});
+    }
+  });
+}
 
 // an example to remove mapkey `Ctrl-i`
 api.imap('<ctrl-q>', '<ctrl-a>')
