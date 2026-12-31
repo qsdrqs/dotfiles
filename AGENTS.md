@@ -129,6 +129,16 @@ statix check nixos/
 - **Private data**: `nixos/private/` (gitignored) holds secrets. Never commit secrets.
 - **Update script**: `install.sh` is a script that can be used to update `flake.lock` files after modifying `flake.nix` or sub-flakes. Run it accordingly after making changes to Nix files.
 
+#### Choosing a NixOS configuration layer
+
+For each setting, ask: if this machine were replaced by another with the same role, what should carry over and what would need checking again? Trace the imports in `flake.nix` to see which profiles inherit the setting.
+
+- **Shared policy**: Put behavior intended for multiple profiles in their narrowest common module. This includes enablement and device paths that match on every host importing it. For example, `nixos/gui-basic-configuration.nix` enables irlume and sets its TPM path, camera discovery and lock-screen authentication order for desktop and laptop.
+- **Profile-specific**: Put defaults a replacement machine should inherit in `nixos/desktop-configuration.nix` or `nixos/laptop-configuration.nix`. Examples include desktop applications and laptop lid or power policies.
+- **Device-specific**: Put settings that differ between machines because of their hardware, identity or environment in the `nixos/custom/*.nix` file imported for that host. Examples include PCI bus IDs, disk UUIDs, hostnames, static IPs and model-specific workarounds.
+
+Use these layers as guidance, not a checklist. Design for the hosts that exist today: when hosts repeat the same setting, lift it to their common module, and add a host override only once a host actually differs. Keep reusable modules, scripts and package definitions in their usual locations even if only one host uses them today.
+
 ### Neovim (`nvim/lua/dotfiles/`)
 
 - **Module hierarchy**: `core/` (infrastructure) -> `plugins/` (specs) -> `commands/` (globals) -> `env/` (adapters).
@@ -241,10 +251,10 @@ Fully build the current machine's configuration, repairing every build error it 
 
 Before the first full system build, review the temporary workarounds left behind by earlier builds and drop the ones upstream has already resolved. A stale pin is a latent failure, so this runs first.
 
-Candidates, primarily in `nixos/overlays.nix`:
+Candidates, primarily in `nixos/overlays.nix` and host modules under `nixos/custom/*.nix` (gitignored):
 
 - Overrides inside the `# Begin/End Temporary self updated packages` and `# Begin/End Temporary fixed version packages` markers.
-- Any other override or patch whose comment ties it to a build failure, or says to remove it once an upstream PR/commit lands.
+- Any other override or patch whose comment ties it to a build failure, marks `# TEMP FIX:`, or says to remove it once an upstream PR/commit lands - including gitignored `nixos/custom/*.nix` files, which default `rg`/`grep` skip (`rg -n --no-ignore -g '*.nix' -g '!nixos/private/**' 'TEMP FIX:' flake.nix nixos`).
 
 Do not touch an override whose purpose is a local preference, feature port, or hardware workaround. Only remove a workaround when all of the following hold:
 

@@ -77,9 +77,14 @@ The "in principle" limits (8 pins, one week) may be exceeded when the evidence s
 
 ## 6. Recording a fix
 
-- Put temporary fixes in the `# Begin Temporary ...` blocks of `nixos/overlays.nix`. The comment states the failing version, what breaks, the upstream issue or PR, and when to remove it, so that later audits can decide whether it is obsolete.
+- Write `# TEMP FIX:` immediately above the workaround or patch reference in the module that owns it. State the affected version, what breaks, and how to verify that the fix can be removed. Link an upstream issue or PR when available.
+- For temporary overrides in `nixos/overlays.nix`, use the corresponding `# Begin Temporary ...` block. Keep fixes in other modules at their point of use.
 - For pins that bridge a cache gap, name the gap and the removal condition, e.g. "remove once cache.nixos-cuda.org covers the current nixpkgs input".
 - When re-adding an override removed earlier, restore it at its original place and change only the lines that must differ.
+
+On each relevant input update and during `rebuild-and-fix` Step 0, search for these markers alongside the existing overlay blocks. Include gitignored host modules: `rg -n --no-ignore -g '*.nix' -g '!nixos/private/**' 'TEMP FIX:' flake.nix nixos`.
+
+Check the locked upstream source for a direct fix, a differently named option, or equivalent built-in behavior. Report which workarounds are still needed and why. Follow Step 0's removal rules. For hardware workarounds, verify the replacement on the affected host before proposing removal.
 
 ## 7. Practical notes
 

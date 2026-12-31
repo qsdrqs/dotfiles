@@ -13,6 +13,7 @@ Modify `~/dotfiles` NixOS + Home Manager configuration safely: make minimal, str
 
 1. Read repo rules and locate the right layer
    - Read `~/dotfiles/AGENTS.md` (and any closer `AGENTS.md` under the subdir you touch).
+   - On input updates and during `rebuild-and-fix` Step 0, review `TEMP FIX:` comments in the affected modules, including gitignored host files. Follow [Recording a fix](references/build-cost-and-breakage.md#6-recording-a-fix).
    - Identify whether the change belongs to:
      - **System (NixOS)**: `~/dotfiles/flake.nix` + `~/dotfiles/nixos/*.nix`
      - **User (Home Manager)**: `~/dotfiles/nixos/home.nix` and related `*-home.nix`
@@ -40,10 +41,14 @@ Modify `~/dotfiles` NixOS + Home Manager configuration safely: make minimal, str
      - If evaluation fails, retry with `--show-trace` and fix the root cause before editing more files.
 
 4. Implement a minimal, structural-preserving change
-   - Edit the *lowest* layer that semantically owns the change; avoid “random” edits in higher-level files.
+   - Apply "Choosing a NixOS configuration layer" in `~/dotfiles/AGENTS.md` to each setting. Trace the target's imports in `flake.nix` and ask what a replacement machine with the same role should inherit.
+     - **Shared policy**: Use the narrowest common module for behavior shared across profiles, such as irlume enablement, its TPM path and camera discovery in `gui-basic-configuration.nix`.
+     - **Profile-specific**: Put role defaults in `desktop-configuration.nix` or `laptop-configuration.nix`, such as laptop lid behavior.
+     - **Device-specific**: Put host identity, model-specific workarounds and other settings that differ between machines in the imported `nixos/custom/*.nix` file. When hosts repeat the same setting, lift it to their common module and override it only once a host actually differs.
+   - Keep reusable implementations, scripts and packages outside `custom/` even with a single consumer.
    - Keep the existing module composition and file boundaries.
+   - Mark temporary workarounds with a `# TEMP FIX:` comment directly above the change, including the condition for removing it.
    - Follow existing patterns (`lib.mkDefault`, `lib.mkIf`, `lib.mkForce`) already used in nearby code.
-   - If the change is host-specific, prefer `~/dotfiles/nixos/custom/<host>.nix` over global modules.
 
 5. Validate (eval first; resource-gate builds)
    - **CRITICAL**: Always use the `path:` flake URI prefix (e.g. `path:$HOME/dotfiles` or `path:.` from within `~/dotfiles`). The repo contains git-ignored files required for build; without `path:`, Nix uses the git-tracked tree and the build will fail.
@@ -78,10 +83,10 @@ Modify `~/dotfiles` NixOS + Home Manager configuration safely: make minimal, str
 - `minimal`: `compat.nix` + (`custom.nix` if present, else `empty.nix`) + `minimal-configuration.nix` + `overlays.nix` + Home Manager (`home.nix`)
 - `basic`: `minimal` + `basic-configuration.nix` + vscode-server + NUR + nix-index + Home Manager (`nvim-plugins.nix`)
 - `develop`: `basic` + `develop-configuration.nix`
-- `gui-minimal`: `minimal` + `gui-minimal-configuration.nix` + Home Manager (`gui-home.nix`)
+- `gui-minimal`: `minimal` + `gui-base-configuration.nix` + `gui-minimal-configuration.nix` + Home Manager (`gui-home.nix`)
 - `gui-basic`: `gui-minimal` + `gui-basic-configuration.nix`
-- `desktop`: `develop` + `gui-basic` + `desktop-configuration.nix` + `nixos/custom/desktop.nix` (adds extra `specialArgs`, e.g. `pkgs-howdy`)
-- `laptop`: `develop` + `gui-basic` + `laptop-configuration.nix`
+- `desktop`: `develop` + `gui-basic` + `desktop-configuration.nix` + `nixos/custom/desktop.nix`
+- `laptop`: `develop` + `gui-basic` + `laptop-configuration.nix` + `nixos/custom/laptop.nix`
 - `serverConfig`: shared server profile, `basic` + stable Home Manager + `server-configuration.nix`
 - `vulchi` / `aliyun`: `serverConfig` + `nixos/custom/<name>.nix` (built with `nixpkgs-stable`)
 - `rpi`: `basic` (aarch64) + `rpi-configuration.nix` + `nixos/custom/rpi.nix` (built with `nixos-raspberrypi`)

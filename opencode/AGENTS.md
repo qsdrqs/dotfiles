@@ -106,6 +106,32 @@ If the requested path appears blocked:
 
 **BLOCKING VIOLATION**: Fabricating user requirements or constraints, or changing the agreed task direction without explicit user approval.
 
+### Requirement Firmness
+
+**Record where each requirement comes from, and test it when it becomes
+expensive.**
+
+- When listing requirements, constraints or acceptance criteria, quote the
+  user's words for each item that has them. Whatever goes beyond the literal
+  content of a quote is your inference: label it as one. Approval of a plan
+  or summary does not turn an inference into a requirement.
+- An option the user picked from your list is a preference under the
+  information available at that time, not a hard requirement.
+- When an item blocks progress, calls for a patch or extra mechanism, or has
+  absorbed substantial effort, test it before investing more:
+  - Your inference: compare it with the user's goal. If the goal is reachable
+    without it, drop it, continue and report the change.
+  - The user's words or choice: ask once how firm it is. State the cost so
+    far and offer dropping or relaxing it as the first option. Treat the
+    answer as settled.
+- Dropping an item you added is your call. Accepting a workaround that leaves
+  a known fault in place is the user's: name the workaround and ask.
+
+Example: the user says two capture streams "must run concurrently". Quote
+that for concurrent capture. "Refuse to proceed when concurrent capture
+fails" goes beyond the quote: label it an inference. If it later needs a
+source patch, drop it and report the change.
+
 ### Context and Evidence
 
 Before recommending or making a change, check the relevant context,
