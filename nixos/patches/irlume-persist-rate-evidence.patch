@@ -1,0 +1,377 @@
+diff --git a/crates/irlume-auth/src/lib.rs b/crates/irlume-auth/src/lib.rs
+index ee1c59a..7b57ff0 100644
+--- a/crates/irlume-auth/src/lib.rs
++++ b/crates/irlume-auth/src/lib.rs
+@@ -44,6 +44,7 @@ pub use irlume_camera::capture_qualification::{
+     QualificationMismatch, QualificationResolution, QualificationStore, QualificationStoreError,
+     SequentialReason,
+ };
++pub use irlume_camera::initialize_rate_persistence;
+ /// The machine owner's experimental split opt-in (ADR-0032, amendment
+ /// 2026-10-13), re-exported so the daemon can latch it once at startup and
+ /// report it in `Health` without depending on the camera crate directly.
+diff --git a/crates/irlume-camera/src/lib.rs b/crates/irlume-camera/src/lib.rs
+index d287232..b005960 100644
+--- a/crates/irlume-camera/src/lib.rs
++++ b/crates/irlume-camera/src/lib.rs
+@@ -224,7 +224,7 @@ pub use paired_processing::{
+     serve_rgb_while_authorizing, warm_up_rgb_until_ready, StartupDrainBudget, StartupWait,
+ };
+ mod rate_amortization;
+-pub use rate_amortization::IrRateRenewal;
++pub use rate_amortization::{initialize_rate_persistence, IrRateRenewal};
+ mod rate_gate;
+ mod sequential_batch;
+ mod split_capture;
+diff --git a/crates/irlume-camera/src/rate_amortization.rs b/crates/irlume-camera/src/rate_amortization.rs
+index 9b65496..a31e8fa 100644
+--- a/crates/irlume-camera/src/rate_amortization.rs
++++ b/crates/irlume-camera/src/rate_amortization.rs
+@@ -4,7 +4,7 @@
+ //! Bounded cross-session reuse of completed delivered-rate evidence
+ //! (ADR-0021). A sequential pair re-pays open, flush and a 30-delta
+ //! observation window per stream per attempt; when the same node and role
+-//! completed a full window recently in this process and nothing invalidating
++//! completed a full window recently and nothing invalidating
+ //! happened since, a 5-delta continuity probe through the same exact
+ //! `meets_floor` arithmetic may admit the session instead. The per-frame
+ //! sliding judgment keeps running for the whole burst either way. Every
+@@ -13,7 +13,7 @@
+ use crate::contracts::StreamRole;
+ use std::collections::HashMap;
+ use std::sync::{Arc, Mutex, OnceLock};
+-use std::time::{Duration, Instant};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+ 
+ /// Positive deltas in the continuity probe. Five deltas at the 15 fps floor
+ /// is ~0.33 s. Judged only as confirmation of a prior full window, never as
+@@ -64,7 +64,8 @@ pub(crate) fn adaptive_ir_flush_enabled() -> bool {
+ /// completion recorded for one format, geometry, or interval (for example YUYV
+ /// after fallback) never authorizes short-probe admission for a different
+ /// stream contract (for example MJPG) on the same device node (ADR-0023 §5).
+-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
++#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
++#[serde(deny_unknown_fields)]
+ pub(crate) struct StreamContract {
+     pub(crate) fourcc: [u8; 4],
+     pub(crate) width: u32,
+@@ -121,9 +122,148 @@ impl Key {
+ #[derive(Clone)]
+ struct CacheEntry {
+     completed_at: Arc<Instant>,
++    completed_unix_ns: Option<u64>,
+     startup_flush_settled: bool,
+ }
+ 
++static STORE: OnceLock<std::path::PathBuf> = OnceLock::new();
++const MAX_STORE_BYTES: usize = 64 * 1024;
++
++#[derive(serde::Serialize, serde::Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Snapshot {
++    version: u32,
++    entries: Vec<Record>,
++}
++
++#[derive(serde::Serialize, serde::Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Record {
++    node: String,
++    role: StreamRole,
++    contract: StreamContract,
++    completed_unix_ns: u64,
++}
++
++fn wall_time(at: Instant) -> Option<u64> {
++    STORE.get()?;
++    let age = Instant::now().checked_duration_since(at)?;
++    let wall = SystemTime::now()
++        .checked_sub(age)?
++        .duration_since(UNIX_EPOCH)
++        .ok()?;
++    wall.as_nanos().try_into().ok()
++}
++
++fn load(path: &std::path::Path) -> Option<HashMap<Key, CacheEntry>> {
++    use std::io::Read;
++    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
++
++    let file = std::fs::OpenOptions::new()
++        .read(true)
++        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
++        .open(path)
++        .ok()?;
++    let meta = file.metadata().ok()?;
++    if !meta.is_file()
++        || meta.mode() & 0o7777 != 0o600
++        || meta.uid() != path.parent()?.metadata().ok()?.uid()
++    {
++        return None;
++    }
++    let mut bytes = Vec::new();
++    file.take(MAX_STORE_BYTES as u64 + 1)
++        .read_to_end(&mut bytes)
++        .ok()?;
++    if bytes.len() > MAX_STORE_BYTES {
++        return None;
++    }
++    let snapshot: Snapshot = serde_json::from_slice(&bytes).ok()?;
++    if snapshot.version != 1 {
++        return None;
++    }
++    let now = Instant::now();
++    let wall = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
++    let mut entries = HashMap::new();
++    for record in snapshot.entries {
++        let c = record.contract;
++        if record.node.is_empty()
++            || record.node.contains('\0')
++            || c.width == 0
++            || c.height == 0
++            || c.interval.0 == 0
++            || c.interval.1 == 0
++        {
++            continue;
++        }
++        let Some(age) = wall.checked_sub(Duration::from_nanos(record.completed_unix_ns)) else {
++            continue;
++        };
++        if age > MAX_STALENESS {
++            continue;
++        }
++        let key = Key::for_stream(&record.node, record.role, c);
++        let entry = CacheEntry {
++            completed_at: Arc::new(now.checked_sub(age)?),
++            completed_unix_ns: Some(record.completed_unix_ns),
++            startup_flush_settled: false,
++        };
++        if entries.insert(key, entry).is_some() {
++            return None;
++        }
++    }
++    Some(entries)
++}
++
++/// Called only by irlumed before it starts camera work. Other processes
++/// never acquire a store path, even if they inherit the environment.
++pub fn initialize_rate_persistence() {
++    if !matches!(std::env::var("IRLUME_PERSIST_RATE_EVIDENCE"), Ok(v) if v.trim() == "1") {
++        return;
++    }
++    let mut entries = cache().lock().unwrap_or_else(|e| e.into_inner());
++    STORE.get_or_init(|| {
++        let path = irlume_common::state_dir().join("rate-evidence.json");
++        if let Some(saved) = load(&path) {
++            entries.extend(saved);
++        }
++        path
++    });
++}
++
++// Publish under the cache lock: an older snapshot must never follow a
++// revocation. Drop the previous file if replacement fails.
++fn persist(entries: &HashMap<Key, CacheEntry>) {
++    let Some(path) = STORE.get() else { return };
++    let entries: Vec<_> = entries
++        .iter()
++        .filter_map(|(key, entry)| {
++            if entry.completed_at.elapsed() > MAX_STALENESS {
++                return None;
++            }
++            Some(Record {
++                node: key.node.clone(),
++                role: key.role,
++                contract: key.contract?,
++                completed_unix_ns: entry.completed_unix_ns?,
++            })
++        })
++        .collect();
++    if !entries.is_empty() {
++        if let Ok(bytes) = serde_json::to_vec(&Snapshot {
++            version: 1,
++            entries,
++        }) {
++            if bytes.len() <= MAX_STORE_BYTES
++                && irlume_common::write_0600_atomic(path, &bytes).is_ok()
++            {
++                return;
++            }
++        }
++    }
++    let _ = irlume_common::remove_durable(path);
++}
++
+ type Cache = Mutex<HashMap<Key, CacheEntry>>;
+ 
+ fn cache() -> &'static Cache {
+@@ -224,13 +364,16 @@ pub(crate) fn record_completion_with_startup_flush(
+ ) -> Arc<Instant> {
+     let record = Arc::new(completed_at);
+     let settled = startup_flush_settled && key.role == StreamRole::Ir;
+-    cache().lock().unwrap_or_else(|e| e.into_inner()).insert(
++    let mut entries = cache().lock().unwrap_or_else(|e| e.into_inner());
++    entries.insert(
+         key,
+         CacheEntry {
+             completed_at: Arc::clone(&record),
++            completed_unix_ns: wall_time(completed_at),
+             startup_flush_settled: settled,
+         },
+     );
++    persist(&entries);
+     record
+ }
+ 
+@@ -248,17 +391,18 @@ pub(crate) fn revoke_startup_flush_settled(key: &Key) {
+ /// Remove any cached evidence for this key. Called on every invalidating
+ /// event: stream recovery, dequeue I/O errors, and a failed probe.
+ pub(crate) fn invalidate(key: &Key) {
+-    cache()
+-        .lock()
+-        .unwrap_or_else(|e| e.into_inner())
+-        .remove(key);
++    let mut entries = cache().lock().unwrap_or_else(|e| e.into_inner());
++    entries.remove(key);
++    persist(&entries);
+ }
+ 
+ /// Remove every cached completion record in this process. Called after a
+ /// detected suspend-resume gap so post-resume sessions re-establish
+ /// delivered-rate evidence cleanly.
+ pub(crate) fn invalidate_all() {
+-    cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
++    let mut entries = cache().lock().unwrap_or_else(|e| e.into_inner());
++    entries.clear();
++    persist(&entries);
+ }
+ 
+ /// One held stream's evidence at its own startup decision, before peer drains.
+@@ -382,9 +526,11 @@ impl IrRateRenewal {
+             self.ir.key,
+             CacheEntry {
+                 completed_at: Arc::new(self.ir.measured),
++                completed_unix_ns: wall_time(self.ir.measured),
+                 startup_flush_settled,
+             },
+         );
++        persist(&entries);
+     }
+ }
+ 
+@@ -456,6 +602,7 @@ pub(crate) mod test_support {
+                     key,
+                     CacheEntry {
+                         completed_at: Arc::new(at),
++                        completed_unix_ns: None,
+                         startup_flush_settled: settled,
+                     },
+                 );
+@@ -500,6 +647,96 @@ mod tests {
+         Key::new("/dev/video-probe", StreamRole::Rgb)
+     }
+ 
++    #[test]
++    fn daemon_snapshot_roundtrip_and_revocation() {
++        use std::os::unix::fs::MetadataExt;
++        // The daemon store is initialized once per process.
++        if std::env::var_os("RATE_SNAPSHOT_CHILD").is_none() {
++            let status = std::process::Command::new(std::env::current_exe().unwrap())
++                .args(["--exact", std::thread::current().name().unwrap()])
++                .env("RATE_SNAPSHOT_CHILD", "1")
++                .status()
++                .unwrap();
++            assert!(status.success());
++            return;
++        }
++        let _lock = env_lock();
++        let dir = crate::testenv::empty_config_dir();
++        let _state = EnvGuard::set("IRLUME_STATE_DIR", dir.path());
++        let _amort = EnvGuard::unset("IRLUME_RATE_AMORTIZATION");
++        let _persist = EnvGuard::set("IRLUME_PERSIST_RATE_EVIDENCE", "1");
++        let path = dir.path().join("rate-evidence.json");
++        let contract = StreamContract {
++            fourcc: *b"GREY",
++            width: 640,
++            height: 360,
++            interval: (1, 15),
++        };
++        let ir = Key::for_stream("/dev/video-ir", StreamRole::Ir, contract);
++        let rgb = Key::for_stream("/dev/video-rgb", StreamRole::Rgb, contract);
++        record_completion(rgb.clone());
++        assert!(!path.exists());
++        invalidate_all();
++        let wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
++        let mut snapshot = Snapshot {
++            version: 2,
++            entries: vec![Record {
++                node: ir.node.clone(),
++                role: ir.role,
++                contract,
++                completed_unix_ns: 0,
++            }],
++        };
++        let write = |s: &Snapshot| {
++            irlume_common::write_0600_atomic(&path, &serde_json::to_vec(s).unwrap()).unwrap();
++        };
++        write(&snapshot);
++        assert!(load(&path).is_none());
++        snapshot.version = 1;
++        for time in [
++            wall - MAX_STALENESS - Duration::from_secs(1),
++            wall + MAX_STALENESS,
++        ] {
++            snapshot.entries[0].completed_unix_ns = time.as_nanos() as u64;
++            write(&snapshot);
++            assert!(load(&path).unwrap().is_empty());
++        }
++        std::fs::write(&path, b"{").unwrap();
++        assert!(load(&path).is_none());
++        let old = (wall - Duration::from_secs(3600)).as_nanos() as u64;
++        snapshot.entries[0].completed_unix_ns = old;
++        write(&snapshot);
++        assert!(!amortizable(&ir));
++        initialize_rate_persistence();
++        assert!(amortizable(&ir));
++        assert!(!warm_ir_zero_flush_eligible(Some(&ir)));
++        assert!(!amortizable(&rgb));
++        let previous = record_completion_at(rgb.clone(), Instant::now() - Duration::from_secs(10));
++        assert_eq!(load(&path).unwrap()[&ir].completed_unix_ns, Some(old));
++        let completion = |key: Key, previous| Completion {
++            key,
++            previous,
++            measured: Instant::now(),
++            control: crate::CaptureControl::with_progress(crate::no_progress()),
++        };
++        IrRateRenewal {
++            rgb: completion(rgb.clone(), previous),
++            ir: completion(ir.clone(), Reuse::lookup(Some(&ir)).1.unwrap()),
++        }
++        .commit();
++        assert!(load(&path).unwrap()[&ir].completed_unix_ns.unwrap() > old);
++        assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
++        invalidate(&ir);
++        let saved = load(&path).unwrap();
++        assert!(!saved.contains_key(&ir));
++        assert!(saved.contains_key(&rgb));
++        invalidate_all();
++        assert!(!path.exists());
++        std::fs::create_dir(&path).unwrap();
++        record_completion(ir.clone());
++        assert!(amortizable(&ir));
++    }
++
+     #[test]
+     fn a_recent_completion_is_amortizable_and_invalidation_removes_it() {
+         let _g = env_lock();
+diff --git a/crates/irlume-daemon/src/main.rs b/crates/irlume-daemon/src/main.rs
+index 1ab9d02..6a154a3 100644
+--- a/crates/irlume-daemon/src/main.rs
++++ b/crates/irlume-daemon/src/main.rs
+@@ -1553,6 +1553,7 @@ fn main() {
+     // for a daemon that is still coming up. No-op unless the unit asked for a
+     // watchdog, so a hand-run daemon and the tests are unaffected (#141).
+     spawn_watchdog();
++    irlume_auth::initialize_rate_persistence();
+     let det = env_or("IRLUME_DET_MODEL", "/etc/irlume/det.onnx");
+     let model = env_or("IRLUME_MODEL", "/etc/irlume/face.onnx");
+     let adapter = env_or("IRLUME_IR_ADAPTER", "/etc/irlume/ir_adapter.onnx");

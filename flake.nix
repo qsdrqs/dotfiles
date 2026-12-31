@@ -39,8 +39,8 @@
     #   flake = false;
     # };
 
-    handy = {
-      url = "github:cjpais/Handy";
+    irlume = {
+      url = "github:archledger/irlume/main";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -164,7 +164,7 @@
   # Work-in-progress: refer to parent/sibling flakes in the same repository
   # inputs.c-hello.url = "path:../c-hello";
 
-  outputs = { nixpkgs, home-manager, home-manager-stable, handy, vscode-server, nur, dev-shell, nixos-raspberrypi, ... }@inputs:
+  outputs = { nixpkgs, home-manager, home-manager-stable, vscode-server, nur, dev-shell, nixos-raspberrypi, ... }@inputs:
     rec {
       pkgs-collect = builtins.listToAttrs (map
         (pkg: {
@@ -332,7 +332,7 @@
       };
       guiBasicConfig = guiMinimalConfig // {
         modules = guiMinimalConfig.modules ++ [
-          handy.nixosModules.default
+          inputs.irlume.nixosModules.irlume
           ./nixos/gui-basic-configuration.nix
         ];
       };

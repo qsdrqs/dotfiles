@@ -1,0 +1,63 @@
+diff --git a/crates/irlume-camera/src/lib.rs b/crates/irlume-camera/src/lib.rs
+index 232b904..d287232 100644
+--- a/crates/irlume-camera/src/lib.rs
++++ b/crates/irlume-camera/src/lib.rs
+@@ -6602,6 +6602,15 @@ fn start_rgb_before_ir<A: ValidatedStream, B: ValidatedStream>(
+     if (rgb.observations == 0 || rgb.recovery_epoch_pending)
+         && (ir.observations == 0 || ir.recovery_epoch_pending)
+     {
++        // Serialize the image STREAMON calls but let the paired fill observe
++        // both first frames. Recovery still uses the priming path.
++        if !rgb.recovery_epoch_pending
++            && !ir.recovery_epoch_pending
++            && matches!(std::env::var("IRLUME_RGB_STREAMON_ONLY"), Ok(v) if v.trim() == "1")
++        {
++            rgb.primed_parked_startup_buffers = 0;
++            return rgb.start_streaming().map_err(|e| map_io(device, e));
++        }
+         match warm_up_stream_tracking_parks(device, rgb, progress) {
+             Ok(parked) => rgb.primed_parked_startup_buffers = parked,
+             Err(error) => {
+diff --git a/crates/irlume-camera/src/parallel_startup_tests.rs b/crates/irlume-camera/src/parallel_startup_tests.rs
+index 911bab3..dee77b8 100644
+--- a/crates/irlume-camera/src/parallel_startup_tests.rs
++++ b/crates/irlume-camera/src/parallel_startup_tests.rs
+@@ -157,6 +157,38 @@ impl ValidatedStream for ScriptedStartupFixture {
+ 
+ type HoldersLookup = Box<dyn Fn(&str) -> Holders>;
+ 
++#[test]
++fn paired_startup_serial_streamon_defers_both_dequeues() {
++    let _lock = crate::testenv::env_lock();
++    let _order = crate::testenv::EnvGuard::set("IRLUME_PARALLEL_STREAM_START", "0");
++    let _serial = crate::testenv::EnvGuard::set("IRLUME_RGB_STREAMON_ONLY", "1");
++    let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
++    let mut pair = TestPairRateTarget::new(
++        "/dev/video-serial-rgb",
++        "/dev/video-serial-ir",
++        ScriptedStartupFixture::healthy(120).with_event_log(events.clone(), "rgb_streamon"),
++        ScriptedStartupFixture::healthy(120).with_event_log(events.clone(), "ir_streamon"),
++    );
++    establish_pair_rate_target(&mut pair, PairStartupOrder::ParallelWithRgbFallback).unwrap();
++    assert_eq!(events.lock().unwrap().first(), Some(&"rgb_streamon"));
++    assert_eq!(pair.rgb_post_streamon_obs, [0]);
++    assert_eq!(pair.rgb.stream_mut().unwrap().start_streaming_calls, 1);
++    assert_eq!(pair.rgb.parked_startup_buffers, 0);
++    assert_eq!(pair.recover_calls, 0);
++    pair.rgb.invalidate_rate_evidence();
++    pair.ir.invalidate_rate_evidence();
++
++    let mut failed = TestPairRateTarget::new(
++        "/dev/video-serial-rgb",
++        "/dev/video-serial-ir",
++        ScriptedStartupFixture::healthy(120)
++            .with_start_streaming_error(std::io::Error::other("start failed")),
++        ScriptedStartupFixture::healthy(120),
++    );
++    assert!(establish_pair_rate_target(&mut failed, PairStartupOrder::RgbBeforeIr).is_err());
++    assert_eq!(failed.ir.observations, 0);
++}
++
+ struct TestPairRateTarget {
+     rgb_device: String,
+     ir_device: String,

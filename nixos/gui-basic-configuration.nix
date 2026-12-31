@@ -25,6 +25,84 @@ let
 in
 {
   imports = [ ./grub-efi-configuration.nix ];
+
+  # Empty paths let irlume discover the camera pair when device numbers change.
+  services.irlume = {
+    enable = true;
+    rgbDevice = "";
+    irDevice = "";
+    pam.services.hyprlock = { };
+  };
+  systemd.services.irlumed = lib.mkIf config.services.irlume.enable {
+    # Refuse enrollment when this TPM is unreachable instead of storing
+    # plaintext templates.
+    environment.IRLUME_TCTI = "device:/dev/tpm0";
+  };
+
+  # hyprlock authentication flow, on hosts that enable irlume:
+  #
+  #   empty Enter --> irlume --> u2f --> unix --> deny
+  #   typed text  -------------> u2f --> unix --> deny
+  #
+  # Keep u2f after irlume: its PIN prompt sends even an empty answer to the
+  # YubiKey, where it uses up a PIN attempt.
+  security.pam.services.hyprlock.rules.auth.u2f.order = lib.mkIf config.services.irlume.enable (
+    config.security.pam.services.hyprlock.rules.auth.unix.order - 1
+  );
+
+  # polkit authentication flow, used by KeePassXC quick unlock and every other
+  # polkit prompt:
+  #
+  #   empty Enter --> irlume --> fail, and the dialog asks again
+  #   typed text  -------------> u2f --> unix --> deny
+  #
+  # services.irlume.pam.services always passes "unseal", which makes
+  # pam_irlume skip polkit, so the rule is written out here.
+  security.pam.services.polkit-1.rules.auth =
+    let
+      unixOrder = config.security.pam.services.polkit-1.rules.auth.unix.order;
+      pamExec = "${config.security.pam.package}/lib/security/pam_exec.so";
+    in
+    lib.mkIf config.services.irlume.enable {
+      # Read the input once. pam_irlume scans only when it is empty.
+      irlume-prompt = {
+        order = unixOrder - 4;
+        control = "[success=ignore default=die]";
+        modulePath = pamExec;
+        args = [
+          "quiet"
+          "expose_authtok"
+          "${pkgs.coreutils}/bin/true"
+        ];
+      };
+      irlume = {
+        order = unixOrder - 3;
+        control = "sufficient";
+        modulePath = "${config.services.irlume.package}/lib/security/pam_irlume.so";
+      };
+      # Stop after a failed scan. The dialog does not label its prompts, so
+      # another Enter would reach the YubiKey as an empty PIN.
+      irlume-failed = {
+        order = unixOrder - 2;
+        control = "[success=ignore default=die]";
+        modulePath = pamExec;
+        args = [
+          "quiet"
+          "expose_authtok"
+          "${pkgs.gnugrep}/bin/grep"
+          "-q"
+          "."
+        ];
+      };
+      u2f.order = unixOrder - 1;
+    };
+  # The empty Enter above confirms the scan, so do not also ask for "yes".
+  environment.etc."irlume/settings.conf" = lib.mkIf config.services.irlume.enable {
+    text = ''
+      privileged_face_consent=0
+    '';
+  };
+
   # begin howdy
   # disable howdy
   services.howdy = {
@@ -57,8 +135,6 @@ in
 
   # begin udev rules
   services.udev.extraRules = ''
-    # Allow Handy to type transcriptions through the virtual input device.
-    # KERNEL=="uinput", GROUP="input", MODE="0660"
     # Unblock Bluetooth when its rfkill device is registered.
     ACTION=="add", SUBSYSTEM=="rfkill", ENV{RFKILL_TYPE}=="bluetooth", RUN+="${pkgs.util-linux}/bin/rfkill unblock bluetooth"
   '';
@@ -82,7 +158,6 @@ in
   ];
 
   environment.systemPackages = with pkgs; [
-    # handy
     telegram-desktop
     pdfpc
     slack

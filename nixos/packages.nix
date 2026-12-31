@@ -257,6 +257,16 @@
     { pkgs }:
     pkgs.writeShellScriptBin "yubikey-toggle" (builtins.readFile ./scripts/yubikey-toggle.sh);
 
+  # Raises the NexiGo N930W RGB frame rate while its IR emitter strobes.
+  # Source lives in nixos/scripts/n930w-gate.c; the udev rule and service
+  # that run it live with the host that owns the camera.
+  n930w-gate =
+    { pkgs }:
+    pkgs.runCommandCC "n930w-gate" { } ''
+      mkdir -p $out/bin
+      $CC -O2 -Wall -Wextra ${./scripts/n930w-gate.c} -o $out/bin/n930w-gate
+    '';
+
   keepassxc-unlock =
     { pkgs }:
     let
